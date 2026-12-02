@@ -1,5 +1,5 @@
 import * as T from 'three';import {Builder,group,mesh,seq} from './geometry.js';
-import {BASE,SHOULDER,UPPER,FORE,MOLD,BELT,EXIT,GRIP_OFFSET,ROLLER_RADIUS,PRODUCT_CAPACITY,createProductPose,evaluateProduct} from './simulation.js';
+import {HZ,BASE,SHOULDER,UPPER,FORE,MOLD,BELT,EXIT,GRIP_OFFSET,ROLLER_RADIUS,PRODUCT_CAPACITY,createProductPose,evaluateProduct} from './simulation.js';
 import {CELL} from './cell.generated.js';
 //#region Architectural environment
 export function createEnvironment(scene,b){
@@ -56,18 +56,32 @@ export function createRobot(scene,b){
  const N=40,R=10,arr=new Float32Array((N+1)*(R+1)*3),normals=new Float32Array(arr.length),idx=[];for(let i=0;i<N;i++)for(let k=0;k<R;k++){const a=i*(R+1)+k;idx.push(a,a+R+1,a+1,a+1,a+R+1,a+R+2);}const cableGeo=new T.BufferGeometry();cableGeo.setAttribute('position',new T.BufferAttribute(arr,3).setUsage(T.DynamicDrawUsage));cableGeo.setAttribute('normal',new T.BufferAttribute(normals,3).setUsage(T.DynamicDrawUsage));cableGeo.setIndex(idx);const cable=mesh(scene,cableGeo,b.m.get('rubber'));cable.frustumCulled=false;
  const p0=new T.Vector3(),p1=new T.Vector3(),p2=new T.Vector3(),p3=new T.Vector3(),v=new T.Vector3(),tangent=new T.Vector3(),side=new T.Vector3(),up=new T.Vector3(),ref=new T.Vector3(0,0,1);
  function updateCable(){j2.getWorldPosition(p0);p0.z-=.3;j3.getWorldPosition(p1);p1.y+=.27;p1.z-=.27;wrist.getWorldPosition(p3);p3.y+=.11;p3.z-=.14;p2.copy(p1).lerp(p3,.6);p2.y+=.24;for(let i=0;i<=N;i++){const t=i/N,u=1-t;v.set(0,0,0).addScaledVector(p0,u*u*u).addScaledVector(p1,3*u*u*t).addScaledVector(p2,3*u*t*t).addScaledVector(p3,t*t*t);tangent.set(0,0,0).addScaledVector(p0,-3*u*u).addScaledVector(p1,3*u*u-6*u*t).addScaledVector(p2,6*u*t-3*t*t).addScaledVector(p3,3*t*t).normalize();side.crossVectors(tangent,ref);side.lengthSq()<1e-8&&side.set(1,0,0);side.normalize();up.crossVectors(tangent,side).normalize();for(let k=0;k<=R;k++){const a=k/R*Math.PI*2,off=(i*(R+1)+k)*3,c=.043*Math.cos(a),d=.043*Math.sin(a);arr[off]=v.x+side.x*c+up.x*d;arr[off+1]=v.y+side.y*c+up.y*d;arr[off+2]=v.z+side.z*c+up.z*d;normals[off]=(side.x*c+up.x*d)/.043;normals[off+1]=(side.y*c+up.y*d)/.043;normals[off+2]=(side.z*c+up.z*d)/.043;}}cableGeo.attributes.position.needsUpdate=true;cableGeo.attributes.normal.needsUpdate=true;}
- return {apply(s){j1.rotation.y=s.yaw;j2.rotation.z=s.shoulder;j3.rotation.z=s.elbow;j4.rotation.z=s.wristZ;j5.rotation.y=s.wristY;j6.rotation.x=s.wristX;left.position.z=.11+.24*s.jaw;right.position.z=-left.position.z;updateCable();},dispose(){cableGeo.dispose();}};
+ return {tool:j6,apply(s){j1.rotation.y=s.yaw;j2.rotation.z=s.shoulder;j3.rotation.z=s.elbow;j4.rotation.z=s.wristZ;j5.rotation.y=s.wristY;j6.rotation.x=s.wristX;left.position.z=.11+.24*s.jaw;right.position.z=-left.position.z;updateCable();},dispose(){cableGeo.dispose();}};
 }
 //#endregion
 //#region Conveyor and product handling
 export function createConveyor(scene,b){const root=group(scene);const mid=(BELT[0]+EXIT)/2;const len=EXIT-BELT[0]+1.35;const z=BELT[2];[-.47,.47].forEach(d=>{b.box(root,'steel',mid,.75,z+d,len,.26,.10,.02);b.instances(root,b.g.box(.11,.7,.11,.012),'dark',seq(5,i=>[mid-len/2+.32+i*(len-.64)/4,.35,z+d]));});b.box(root,'dark',mid,.46,z,len,.12,.88);
- const n=47,start=mid-len/2+.08,spacing=(len-.16)/(n-1);const rollers=new T.InstancedMesh(b.g.cylinder(ROLLER_RADIUS,.88,28),b.m.get('chrome'),n);rollers.castShadow=true;rollers.receiveShadow=true;root.add(rollers);const tmp=new T.Object3D();const tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2),spin=new T.Quaternion(),axis=new T.Vector3(0,1,0);b.instances(root,b.g.cylinder(.085,.10,24),'dark',seq(n,i=>[start+i*spacing,.84,z+.48,Math.PI/2,0,0]));
+ const n=47,start=mid-len/2+.08,spacing=(len-.16)/(n-1);const rollers=new T.InstancedMesh(b.g.cylinder(ROLLER_RADIUS,.88,28),b.m.get('chrome'),n);rollers.castShadow=true;rollers.receiveShadow=true;root.add(rollers);const markGeo=b.g.get('roller-index-mark',()=>new T.BoxGeometry(.008,.78,.003).translate(ROLLER_RADIUS,0,0));const marks=new T.InstancedMesh(markGeo,b.m.get('dark'),n);root.add(marks);const tmp=new T.Object3D();const tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2),spin=new T.Quaternion(),axis=new T.Vector3(0,1,0);b.instances(root,b.g.cylinder(.085,.10,24),'dark',seq(n,i=>[start+i*spacing,.84,z+.48,Math.PI/2,0,0]));
  b.box(root,'paint',mid,.62,z+.7,.8,.42,.4,.045);b.cyl(root,'steel',mid,.65,z+.96,.15,.35,'z');
  // Enclosed exit conceals recycled panel; no visible teleport at the cycle boundary.
  b.box(root,'dark',EXIT+.08,1.42,z,.93,1.18,1.15,.04);b.box(root,'white',EXIT-.43,1.87,z,.12,.23,1.19,.02);b.box(root,'black',EXIT-.40,1.15,z,.09,.39,1.05,.005);
  b.instances(root,b.g.cylinder(.045,.13,24),'steel',seq(n,i=>[start+i*spacing,.84,z-.48,Math.PI/2,0,0]));
  b.instances(root,b.g.box(.04,.05,.07,.004),'chrome',seq(65,i=>[mid-len/2+.12+i*(len-.24)/64,.72,z+.55]));
  b.box(root,'yellow',mid+1.2,1.33,z-.62,.07,1.1,.07,.01);b.box(root,'dark',mid+1.2,1.87,z-.42,.12,.10,.35,.015);b.box(root,'green',mid+1.2,1.87,z-.23,.06,.06,.02,.003);
- let lastRoller=NaN;return {apply(s){if(lastRoller===s.roller)return;lastRoller=s.roller;spin.setFromAxisAngle(axis,-s.roller);tmp.quaternion.copy(tilt).multiply(spin);for(let i=0;i<n;i++){tmp.position.set(start+i*spacing,BELT[1]-ROLLER_RADIUS-CELL.panel.thickness/2,z);tmp.updateMatrix();rollers.setMatrixAt(i,tmp.matrix);}rollers.instanceMatrix.needsUpdate=true;},root};}
+ let lastRoller=NaN;return {apply(s){if(lastRoller===s.roller)return;lastRoller=s.roller;spin.setFromAxisAngle(axis,-s.roller);tmp.quaternion.copy(tilt).multiply(spin);for(let i=0;i<n;i++){tmp.position.set(start+i*spacing,BELT[1]-ROLLER_RADIUS-CELL.panel.thickness/2,z);tmp.updateMatrix();rollers.setMatrixAt(i,tmp.matrix);marks.setMatrixAt(i,tmp.matrix);}rollers.instanceMatrix.needsUpdate=true;marks.instanceMatrix.needsUpdate=true;},root};}
 export function createProducts(scene,b){const slots=seq(PRODUCT_CAPACITY,slot=>({pose:createProductPose(slot),panel:mesh(scene,b.g.panel(),b.m.get('red'))}));slots.forEach(({panel},i)=>panel.name=`manufactured-panel-slot-${i}`);return {apply(s){slots.forEach(({pose,panel})=>{evaluateProduct(s,pose);panel.position.set(pose.x,pose.y,pose.z);panel.rotation.set(0,0,pose.angle);panel.visible=pose.owner!=='exit';panel.userData.productId=pose.id;panel.userData.generation=pose.generation;});},panel:slots[0].panel};}
+//#endregion
+
+//#region Deterministic visible auxiliary equipment
+export function createUtilityMotion(scene,b){
+ const fans=seq(4,i=>-12+i*3).map(x=>{
+  const housing=group(scene,x-.58,2.18,-5.12);b.cyl(housing,'dark',0,0,0,.32,.075,'z');
+  mesh(housing,b.g.torus(.30,.022),b.m.get('steel'),0,0,.075);
+  const fan=group(housing,0,0,.07);b.cyl(fan,'chrome',0,0,0,.06,.085,'z');
+  seq(5,i=>i*Math.PI*2/5).forEach(a=>{const blade=group(fan,0,0,0);blade.rotation.z=a;const part=b.box(blade,'steel',.155,0,0,.20,.075,.022,.009);part.rotation.z=.32;});
+  return fan;
+ });
+ const apply=s=>fans.forEach((fan,i)=>{fan.rotation.z=s.tick/HZ*(3.1+i*.3)+i*.4;});
+ return {fan:fans[0],apply};
+}
 //#endregion

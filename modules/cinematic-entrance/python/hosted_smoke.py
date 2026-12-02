@@ -39,16 +39,25 @@ try:
             try:
                 page.goto(url, wait_until='domcontentloaded', timeout=120000)
                 page.wait_for_function("window.STRATA && document.querySelector('#loading').hidden && document.querySelector('#viewport canvas')", timeout=120000)
-                page.wait_for_function("STRATA.getSnapshot().tick > 0", timeout=120000)
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick >= 1380 && STRATA.getMotionEvidence().renderCalls > 0", timeout=120000)
+                first = page.evaluate("STRATA.getMotionEvidence()")
+                page.wait_for_function("(a) => { const b=STRATA.getMotionEvidence(); return b.appliedTick > a.appliedTick && Math.hypot(...b.tool.map((v,i)=>v-a.tool[i])) > 0.035 && Math.abs(b.fanAngle-a.fanAngle)>0.03; }", arg=first, timeout=120000)
+                moved = page.evaluate("STRATA.getMotionEvidence()")
+                page.evaluate("STRATA.dispatch({type:'pause'}); STRATA.dispatch({type:'seek',tick:24*60})")
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1440", timeout=30000)
+                approach = page.evaluate("STRATA.getMotionEvidence()")
                 page.evaluate("STRATA.dispatch({type:'pause'}); STRATA.dispatch({type:'seek',tick:30*60})")
                 page.wait_for_function("STRATA.getSnapshot().owner === 'robot' && /^\\d+ draws/.test(document.querySelector('#diagnostics').textContent)", timeout=15000)
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1800", timeout=30000)
+                transfer = page.evaluate("STRATA.getMotionEvidence()")
+                assert sum((a-b)**2 for a,b in zip(approach['tool'],transfer['tool'])) > .1, (approach,transfer)
                 page.screenshot(path=str(EVIDENCE / f'{name}.png'), timeout=120000)
                 snapshot = page.evaluate("""() => ({state: STRATA.getSnapshot().state, tick: STRATA.getSnapshot().tick, owner: STRATA.getSnapshot().owner, width: document.querySelector('canvas').width, height: document.querySelector('canvas').height, overflow: document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight, diagnostics: document.querySelector('#diagnostics').textContent})""")
                 assert snapshot['state'] == 'paused' and snapshot['tick'] == 1800, snapshot
                 assert snapshot['width'] > 0 and snapshot['height'] > 0 and not snapshot['overflow'], snapshot
                 assert snapshot['diagnostics'] and int(snapshot['diagnostics'].split()[0]) > 0, snapshot
                 assert not errors and not external, (errors, external)
-                results.append({'profile': name, 'status': 'passed', **snapshot})
+                results.append({'profile': name, 'status': 'passed', 'motionStart': first, 'motionAfter': moved, 'approach': approach, 'transfer': transfer, **snapshot})
             except Exception as exc:
                 results.append({'profile': name, 'status': 'failed', 'error': str(exc), 'pageErrors': errors, 'externalRequests': external})
                 raise

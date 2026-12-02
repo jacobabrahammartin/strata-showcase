@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {evaluate,createSnapshot,createProductPose,evaluateProduct,PRODUCT_CAPACITY,PERIOD,HZ,beltDistance,BELT,EXIT,EntranceMachine} from '../build/simulation.js';
+import {evaluate,createSnapshot,createProductPose,evaluateProduct,PRODUCT_CAPACITY,PERIOD,HZ,beltDistance,BELT,EXIT,EntranceMachine,INTRO_TICK,SimulationClock} from '../build/simulation.js';
 import {CELL} from '../build/cell.generated.js';
 const at=t=>evaluate(t*HZ,createSnapshot());
 const rot=(axis,a)=>{const c=Math.cos(a),s=Math.sin(a);return {x:[1,0,0,0,c,-s,0,s,c],y:[c,0,s,0,1,0,-s,0,c],z:[c,-s,0,s,c,0,0,0,1]}[axis]};
@@ -9,3 +9,6 @@ test('bounded pool preserves two product identities and overlapping production a
 test('continuous belt displacement at cycle and acceleration boundaries',()=>{for(const t of [34,35,36,37,48,82,83,84,85,96]){assert.ok(Math.abs(beltDistance(t+1e-6)-beltDistance(t-1e-6))<1e-6);assert.ok(beltDistance(t+1e-6)>=beltDistance(t-1e-6));}assert.ok(Math.abs(beltDistance(36.00001)-beltDistance(36))<1e-8);});
 test('older product exits within the next cycle and pool does not recycle visible product',()=>{const p=createProductPose(0);evaluateProduct(at(48),p);assert.equal(p.owner,'conveyor');evaluateProduct(at(80),p);assert.equal(p.owner,'exit');assert.equal(p.x,EXIT);evaluateProduct(at(96),p);assert.equal(p.id,2);assert.equal(p.generation,1);assert.equal(p.owner,'mold');assert.ok(EXIT>BELT[0]);});
 test('entrance completes only through legal lifecycle command',()=>{const m=new EntranceMachine();assert.equal(m.dispatch({type:'complete'}),'ready');m.dispatch({type:'play'});m.dispatch({type:'enter'});assert.equal(m.dispatch({type:'complete'}),'entered');assert.equal(m.dispatch({type:'reset'}),'playing');});
+
+test('public intro begins during visible robot approach and curing includes preparation motion',()=>{const a=evaluate(INTRO_TICK,createSnapshot()),b=evaluate(INTRO_TICK+HZ,createSnapshot());assert.equal(a.stage,'approach');assert.ok(Math.hypot(a.toolX-b.toolX,a.toolY-b.toolY,a.toolZ-b.toolZ)>.1);const c=at(5),d=at(13);assert.ok(Math.hypot(c.toolX-d.toolX,c.toolY-d.toolY,c.toolZ-d.toolZ)>.1);});
+test('clock tracks elapsed active time even below four rendered frames per second',()=>{const c=new SimulationClock();[0,500,1000,1750,2000].forEach(ms=>c.sample(ms));assert.equal(c.tick,120);c.rebase();c.sample(120000);assert.equal(c.tick,120);});

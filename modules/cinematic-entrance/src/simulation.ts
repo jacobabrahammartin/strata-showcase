@@ -7,6 +7,8 @@ export type Ownership = 'mold'|'robot'|'conveyor'|'exit';
 export type Lifecycle = 'ready'|'playing'|'paused'|'suspended'|'transitioning'|'entered'|'faulted'|'disposed';
 export type Command = {type:'play'|'pause'|'reset'|'enter'|'complete'|'suspend'|'resume'|'dispose'}|{type:'seek';tick:number};
 export const HZ=60, PERIOD=CELL.cycleSeconds, CYCLE_TICKS=HZ*PERIOD;
+// Begin the public cinematic during the extraction approach.
+export const INTRO_TICK=23*HZ;
 export const BASE:Vec3=CELL.robot.base;
 export const SHOULDER=CELL.robot.shoulderHeight, UPPER=CELL.robot.upperLength, FORE=CELL.robot.foreLength;
 export const MOLD:Vec3=CELL.mold.center;
@@ -27,7 +29,8 @@ const stageAt=(t:number):Stage=>stageBounds.find(s=>t<s[0])?.[1]??'transport';
 interface Track {readonly t:number;readonly x:number;readonly y:number;readonly z:number;readonly a:number}
 // Wrist coordinates are authored in metres, not arbitrary mesh offsets.
 const keys:readonly Track[]=[
- {t:0,x:.7,y:2.72,z:.15,a:0},{t:22,x:.7,y:2.72,z:.15,a:0},
+ {t:0,x:.7,y:2.72,z:.15,a:0},{t:7,x:.85,y:2.62,z:.35,a:0},
+ {t:13,x:.95,y:2.58,z:.48,a:0},{t:19,x:.7,y:2.72,z:.15,a:0},{t:22,x:.7,y:2.72,z:.15,a:0},
  {t:24,x:-1.35,y:2.75,z:.7,a:-Math.PI/2},{t:26,x:-2.32,y:1.65,z:0,a:-Math.PI/2},
  {t:28,x:-2.32,y:1.65,z:0,a:-Math.PI/2},{t:30,x:-1.65,y:2.35,z:.6,a:-Math.PI/2},
  {t:32,x:.1,y:2.65,z:1.6,a:-.65},{t:35,x:BELT[0],y:BELT[1]+GRIP_OFFSET,z:BELT[2],a:0},
@@ -83,7 +86,7 @@ export function evaluateProduct(s:Snapshot,out:ProductPose):ProductPose {
 export class SimulationClock {
  tick=0; private accumulator=0; private last=-1;
  reset(tick=0):void{this.tick=Math.max(0,Math.floor(tick));this.accumulator=0;this.last=-1;}
- sample(ms:number):number{const delta=this.last<0?0:Math.max(0,Math.min(.25,(ms-this.last)/1000));this.last=ms;this.accumulator+=delta*HZ;const whole=Math.floor(this.accumulator+1e-9);this.accumulator-=whole;this.tick+=whole;return this.tick+Math.max(0,this.accumulator);}
+ sample(ms:number):number{const delta=this.last<0?0:Math.max(0,(ms-this.last)/1000);this.last=ms;this.accumulator+=delta*HZ;const whole=Math.floor(this.accumulator+1e-9);this.accumulator-=whole;this.tick+=whole;return this.tick+Math.max(0,this.accumulator);}
  rebase():void{this.last=-1;}
 }
 const transitions:Partial<Record<Lifecycle,Partial<Record<Command['type'],Lifecycle>>>>={ready:{play:'playing',dispose:'disposed'},playing:{pause:'paused',suspend:'suspended',enter:'transitioning',dispose:'disposed'},paused:{play:'playing',suspend:'suspended',enter:'transitioning',dispose:'disposed'},suspended:{resume:'playing',dispose:'disposed'},transitioning:{complete:'entered',reset:'playing',dispose:'disposed'},entered:{reset:'playing',dispose:'disposed'},faulted:{dispose:'disposed'}};
