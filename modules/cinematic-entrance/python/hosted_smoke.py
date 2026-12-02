@@ -39,7 +39,7 @@ try:
             try:
                 page.goto(url, wait_until='domcontentloaded', timeout=120000)
                 page.wait_for_function("window.STRATA && document.querySelector('#loading').hidden && document.querySelector('#viewport canvas')", timeout=120000)
-                page.wait_for_function("STRATA.getMotionEvidence().appliedTick >= 1380 && STRATA.getMotionEvidence().renderCalls > 0", timeout=120000)
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick >= 6420 && STRATA.getMotionEvidence().renderCalls > 0", timeout=120000)
                 first = page.evaluate("STRATA.getMotionEvidence()")
                 warm = page.evaluate("STRATA.getProductEvidence()")
                 assert len([p for p in warm if p['visible']]) >= 3, warm
@@ -51,26 +51,26 @@ try:
                 du = moved['utilityTick'] - first['utilityTick']
                 assert dp > 0 and abs(dc/dp - .45/1.3) < 1e-6, (first,moved)
                 assert abs(du/dp - 1/1.3) < 1e-6, (first,moved)
-                page.evaluate("STRATA.dispatch({type:'pause'}); STRATA.dispatch({type:'seek',tick:24*60})")
-                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1440", timeout=30000)
+                page.evaluate("STRATA.dispatch({type:'pause'}); STRATA.dispatch({type:'seek',tick:12*60})")
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 720", timeout=30000)
                 approach = page.evaluate("STRATA.getMotionEvidence()")
-                page.evaluate("STRATA.dispatch({type:'pause'}); STRATA.dispatch({type:'seek',tick:30*60})")
+                page.evaluate("STRATA.dispatch({type:'pause'}); STRATA.dispatch({type:'seek',tick:18*60})")
                 page.wait_for_function("STRATA.getSnapshot().owner === 'robot' && /^\\d+ draws/.test(document.querySelector('#diagnostics').textContent)", timeout=15000)
-                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1800", timeout=30000)
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1080", timeout=30000)
                 transfer = page.evaluate("STRATA.getMotionEvidence()")
                 assert sum((a-b)**2 for a,b in zip(approach['tool'],transfer['tool'])) > .1, (approach,transfer)
                 assert approach['cameraTick'] == transfer['cameraTick'] and approach['camera'] == transfer['camera'], (approach,transfer)
                 assert approach['utilityTick'] == transfer['utilityTick'], (approach,transfer)
                 page.screenshot(path=str(EVIDENCE / f'{name}.png'), timeout=120000)
-                page.evaluate("STRATA.dispatch({type:'seek',tick:(48*10+23)*60})")
-                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === (48*10+23)*60", timeout=30000)
+                page.evaluate("STRATA.dispatch({type:'seek',tick:(32*10+11)*60})")
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === (32*10+11)*60", timeout=30000)
                 later = page.evaluate("STRATA.getProductEvidence()")
                 assert any(p['id']==10 and p['visible'] for p in later), later
                 assert len([p for p in later if p['visible']]) >= 3, later
-                page.evaluate("STRATA.dispatch({type:'seek',tick:30*60})")
-                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1800", timeout=30000)
+                page.evaluate("STRATA.dispatch({type:'seek',tick:18*60})")
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1080", timeout=30000)
                 snapshot = page.evaluate("""() => ({state: STRATA.getSnapshot().state, tick: STRATA.getSnapshot().tick, owner: STRATA.getSnapshot().owner, width: document.querySelector('canvas').width, height: document.querySelector('canvas').height, overflow: document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight, diagnostics: document.querySelector('#diagnostics').textContent})""")
-                assert snapshot['state'] == 'paused' and snapshot['tick'] == 1800, snapshot
+                assert snapshot['state'] == 'paused' and snapshot['tick'] == 1080, snapshot
                 assert snapshot['width'] > 0 and snapshot['height'] > 0 and not snapshot['overflow'], snapshot
                 assert snapshot['diagnostics'] and int(snapshot['diagnostics'].split()[0]) > 0, snapshot
                 assert not errors and not external, (errors, external)

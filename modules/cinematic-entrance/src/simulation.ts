@@ -8,9 +8,12 @@ export type Lifecycle = 'ready'|'playing'|'paused'|'suspended'|'transitioning'|'
 export type Command = {type:'play'|'pause'|'reset'|'enter'|'complete'|'suspend'|'resume'|'dispose'}|{type:'seek';tick:number};
 export const HZ=60, PERIOD=CELL.cycleSeconds, CYCLE_TICKS=HZ*PERIOD;
 // Begin the public cinematic during the extraction approach.
-export const INTRO_TICK=(CELL.conveyor.preRollCycles*PERIOD+23)*HZ;
+export const INTRO_TICK=(CELL.conveyor.preRollCycles*PERIOD+CELL.timing.introPhase)*HZ;
+export const CAMERA_PERIOD=CELL.timing.cameraPeriod;
+export const CAMERA_INTRO_TICK=23*HZ;
+export const TIMING=CELL.timing.phaseSeconds;
 // Independent time domains, all evaluated from the same host clock.
-export const PLAYBACK=Object.freeze({production:1.3,camera:.45,utility:1,press:1.25,robotTravel:1.12});
+export const PLAYBACK=Object.freeze({production:CELL.timing.productionRate,camera:CELL.timing.cameraRate,utility:CELL.timing.utilityRate,press:CELL.timing.pressRate,robotTravel:CELL.timing.robotTravelRate});
 export const BASE:Vec3=CELL.robot.base;
 export const SHOULDER=CELL.robot.shoulderHeight, UPPER=CELL.robot.upperLength, FORE=CELL.robot.foreLength;
 export const MOLD:Vec3=CELL.mold.center;
@@ -24,7 +27,7 @@ export const OUTFEED_END=CELL.conveyor.outfeed.endX;
 export const OUTFEED_SPEED=CELL.conveyor.outfeed.speedMps;
 export const TRANSFER_SECONDS=CELL.conveyor.outfeed.transferSeconds;
 // Primary release occurs before the acceleration ramp; arrival is in the next uninterrupted belt interval.
-export const PRIMARY_ARRIVAL=36+.5+(EXIT-BELT[0])/BELT_SPEED;
+export const PRIMARY_ARRIVAL=TIMING.releaseEnd+.5+(EXIT-BELT[0])/BELT_SPEED;
 export interface Snapshot extends WristPose {tick:number;cycle:number;time:number;stage:Stage;owner:Ownership;platen:number;ejector:number;toolX:number;toolY:number;toolZ:number;toolAngle:number;jaw:number;panelX:number;panelY:number;panelZ:number;panelAngle:number;roller:number;productId:number;yaw:number;shoulder:number;elbow:number;reachError:number;}
 //#endregion
 //#region Pure numerical kernels
@@ -32,33 +35,33 @@ export const clamp=(x:number,a=0,b=1):number=>Math.min(b,Math.max(a,x));
 export const ease=(x:number):number=>{const u=clamp(x);return u*u*u*(10+u*(-15+6*u));};
 export const mix=(a:number,b:number,t:number):number=>a+(b-a)*t;
 export const phase=(t:number,a:number,b:number):number=>ease((t-a)/(b-a));
-const stageBounds:readonly [number,Stage][]=[[5,'clamp'],[10,'inject'],[18,'cure'],[22,'open'],[23,'eject'],[26,'approach'],[28,'grip'],[35,'transfer'],[36,'release'],[43,'return'],[48,'transport']];
+const stageBounds:readonly [number,Stage][]=[[TIMING.clampEnd,'clamp'],[TIMING.injectionEnd,'inject'],[TIMING.cureEnd,'cure'],[TIMING.openEnd,'open'],[TIMING.ejectEnd,'eject'],[TIMING.approachEnd,'approach'],[TIMING.gripEnd,'grip'],[TIMING.transferEnd,'transfer'],[TIMING.releaseEnd,'release'],[TIMING.returnEnd,'return'],[PERIOD,'transport']];
 const stageAt=(t:number):Stage=>stageBounds.find(s=>t<s[0])?.[1]??'transport';
 interface Track {readonly t:number;readonly x:number;readonly y:number;readonly z:number;readonly a:number}
 // Wrist coordinates are authored in metres, not arbitrary mesh offsets.
 const keys:readonly Track[]=[
- {t:0,x:.7,y:2.72,z:.15,a:0},{t:7,x:.85,y:2.62,z:.35,a:0},
- {t:13,x:.95,y:2.58,z:.48,a:0},{t:19,x:.7,y:2.72,z:.15,a:0},{t:22,x:.7,y:2.72,z:.15,a:0},
- {t:24.5,x:-1.35,y:2.75,z:.7,a:-Math.PI/2},{t:26,x:-2.32,y:1.65,z:0,a:-Math.PI/2},
- {t:28,x:-2.32,y:1.65,z:0,a:-Math.PI/2},{t:30,x:-1.65,y:2.35,z:.6,a:-Math.PI/2},
- {t:32,x:.1,y:2.65,z:1.6,a:-.65},{t:35,x:BELT[0],y:BELT[1]+GRIP_OFFSET,z:BELT[2],a:0},
- {t:36,x:BELT[0],y:BELT[1]+GRIP_OFFSET,z:BELT[2],a:0},{t:38,x:1.45,y:2.35,z:1.4,a:0},
- {t:43,x:.7,y:2.72,z:.15,a:0},{t:48,x:.7,y:2.72,z:.15,a:0}];
+ {t:0,x:.7,y:2.72,z:.15,a:0},{t:4,x:.85,y:2.62,z:.35,a:0},
+ {t:6,x:.95,y:2.58,z:.48,a:0},{t:8,x:.7,y:2.72,z:.15,a:0},{t:10,x:.7,y:2.72,z:.15,a:0},
+ {t:12.5,x:-1.35,y:2.75,z:.7,a:-Math.PI/2},{t:14,x:-2.32,y:1.65,z:0,a:-Math.PI/2},
+ {t:16,x:-2.32,y:1.65,z:0,a:-Math.PI/2},{t:18,x:-1.65,y:2.35,z:.6,a:-Math.PI/2},
+ {t:20,x:.1,y:2.65,z:1.6,a:-.65},{t:23,x:BELT[0],y:BELT[1]+GRIP_OFFSET,z:BELT[2],a:0},
+ {t:24,x:BELT[0],y:BELT[1]+GRIP_OFFSET,z:BELT[2],a:0},{t:26,x:1.45,y:2.35,z:1.4,a:0},
+ {t:31,x:.7,y:2.72,z:.15,a:0},{t:32,x:.7,y:2.72,z:.15,a:0}];
 export const createSnapshot=():Snapshot=>({tick:0,cycle:0,time:0,stage:'clamp',owner:'mold',platen:CELL.mold.stroke,ejector:0,toolX:0,toolY:0,toolZ:0,toolAngle:0,jaw:1,panelX:0,panelY:0,panelZ:0,panelAngle:0,roller:0,productId:0,yaw:0,shoulder:0,elbow:0,reachError:0,wristX:0,wristY:0,wristZ:0,wristCondition:1});
 export function evaluate(tick:number,out:Snapshot):Snapshot {
  const absolute=Math.max(0,tick)/HZ; const t=absolute%PERIOD;
  out.tick=tick;out.cycle=Math.floor(absolute/PERIOD);out.productId=out.cycle;out.time=t;out.stage=stageAt(t);
- out.platen=CELL.mold.stroke*(1-phase(t,0,5/PLAYBACK.press)+phase(t,18,18+4/PLAYBACK.press));out.ejector=.16*(phase(t,22,23)-phase(t,28,30));
- const i=Math.max(1,keys.findIndex(k=>t<k.t));const a=keys[i-1]!,b=keys[i]!;const rate=a.t>=28&&a.t<43?PLAYBACK.robotTravel:1;const s=phase(t,b.t-(b.t-a.t)/rate,b.t);
+ out.platen=CELL.mold.stroke*(1-phase(t,0,TIMING.clampEnd/PLAYBACK.press)+phase(t,TIMING.cureEnd,TIMING.cureEnd+(TIMING.openEnd-TIMING.cureEnd)/PLAYBACK.press));out.ejector=.16*(phase(t,TIMING.openEnd,TIMING.ejectEnd)-phase(t,TIMING.gripEnd,TIMING.gripEnd+2));
+ const i=Math.max(1,keys.findIndex(k=>t<k.t));const a=keys[i-1]!,b=keys[i]!;const rate=a.t>=TIMING.gripEnd&&a.t<TIMING.returnEnd?PLAYBACK.robotTravel:1;const s=phase(t,b.t-(b.t-a.t)/rate,b.t);
  out.toolX=mix(a.x,b.x,s);out.toolY=mix(a.y,b.y,s);out.toolZ=mix(a.z,b.z,s);out.toolAngle=mix(a.a,b.a,s);
- out.jaw=1-phase(t,26,28)+phase(t,35,36);
- out.owner=t<28?'mold':t<36?'robot':beltDistance(absolute)-beltDistance(out.cycle*PERIOD+36)<EXIT-BELT[0]?'conveyor':'exit';
+ out.jaw=1-phase(t,TIMING.approachEnd,TIMING.gripEnd)+phase(t,TIMING.transferEnd,TIMING.releaseEnd);
+ out.owner=t<TIMING.gripEnd?'mold':t<TIMING.releaseEnd?'robot':'conveyor';
  const angle=out.toolAngle; const heldX=out.toolX+Math.sin(angle)*GRIP_OFFSET;const heldY=out.toolY-Math.cos(angle)*GRIP_OFFSET;
- const travel=Math.min(EXIT-BELT[0],beltDistance(absolute)-beltDistance(out.cycle*PERIOD+36));
+ const travel=Math.min(EXIT-BELT[0],beltDistance(absolute)-beltDistance(out.cycle*PERIOD+TIMING.releaseEnd));
  switch(out.owner){
  case 'mold':out.panelX=MOLD[0]+out.ejector;out.panelY=MOLD[1];out.panelZ=MOLD[2];out.panelAngle=-Math.PI/2;break;
  case 'robot':out.panelX=heldX;out.panelY=heldY;out.panelZ=out.toolZ;out.panelAngle=angle;break;
- case 'conveyor':case 'inspection':case 'exit':out.panelX=BELT[0]+travel;out.panelY=BELT[1];out.panelZ=BELT[2];out.panelAngle=0;break;
+ case 'conveyor':out.panelX=BELT[0]+travel;out.panelY=BELT[1];out.panelZ=BELT[2];out.panelAngle=0;break;
  }
  out.roller=beltDistance(absolute)/ROLLER_RADIUS;
  const x=out.toolX-BASE[0],z=out.toolZ-BASE[2],y=out.toolY-SHOULDER;const radial=Math.hypot(x,z);const distance=Math.hypot(radial,y);
@@ -75,7 +78,8 @@ export function evaluate(tick:number,out:Snapshot):Snapshot {
 const rampIntegral=(u:number):number=>{const x=clamp(u);return x*x*x*x*(2.5+x*(-3+x));};
 export function beltDistance(absolute:number):number {
  const cycle=Math.floor(absolute/PERIOD),t=absolute-cycle*PERIOD;
- const moving=Math.min(t,34)+clamp(t-34)-rampIntegral(t-34)+rampIntegral(t-36)+Math.max(0,t-37);
+ const brake=CELL.timing.brakeStart,release=TIMING.releaseEnd;
+ const moving=Math.min(t,brake)+clamp(t-brake)-rampIntegral(t-brake)+rampIntegral(t-release)+Math.max(0,t-release-1);
  return BELT_SPEED*(cycle*(PERIOD-2)+moving);
 }
 export interface ProductPose {slot:number;generation:number;id:number;owner:Ownership;x:number;y:number;z:number;angle:number;}
@@ -86,7 +90,7 @@ export function evaluateProduct(s:Snapshot,out:ProductPose):ProductPose {
  switch(id===s.cycle){
  case true:out.owner=s.owner;out.x=s.panelX;out.y=s.panelY;out.z=s.panelZ;out.angle=s.panelAngle;break;
  case false:{
-  const absolute=s.tick/HZ,travel=beltDistance(absolute)-beltDistance(id*PERIOD+36);
+  const absolute=s.tick/HZ,travel=beltDistance(absolute)-beltDistance(id*PERIOD+TIMING.releaseEnd);
   const age=(absolute-id*PERIOD-PRIMARY_ARRIVAL)/PLAYBACK.production;
   // Match entry velocity, then transition to independent inspection-belt speed.
   const u=clamp(age/TRANSFER_SECONDS);
@@ -117,9 +121,9 @@ export class EntranceMachine {
 //#region Independent temporal domains
 /** Pure anchored projections of a single host clock. No secondary clocks or callbacks. */
 export class PlaybackDomains {
- productionTick=INTRO_TICK; cameraTick=INTRO_TICK; utilityTick=0;
+ productionTick=INTRO_TICK; cameraTick=CAMERA_INTRO_TICK; utilityTick=0;
  private hostOrigin=INTRO_TICK; private productionOrigin=INTRO_TICK;
- private cameraOrigin=INTRO_TICK; private utilityOrigin=0;
+ private cameraOrigin=CAMERA_INTRO_TICK; private utilityOrigin=0;
  sample(hostTick:number):void {
   const delta=hostTick-this.hostOrigin;
   this.productionTick=this.productionOrigin+delta*PLAYBACK.production;

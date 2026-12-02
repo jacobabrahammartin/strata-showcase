@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "units": "meters",
   "coordinateSystem": "right-handed-y-up",
-  "cycleSeconds": 48,
+  "cycleSeconds": 32,
   "panel": {
     "width": 0.84,
     "length": 0.64,
@@ -46,14 +46,36 @@
       1.25
     ],
     "rollerRadius": 0.055,
-    "speedMps": 0.24,
+    "speedMps": 0.32,
     "poolCapacity": 6,
     "outfeed": {
       "endX": 12.2,
-      "speedMps": 0.065,
+      "speedMps": 0.1,
       "transferSeconds": 1
     },
     "preRollCycles": 3
   },
-  "provenance": "Original illustrative industrial cell; not Polydeck facility CAD or manufacturing specification."
+  "provenance": "Original illustrative industrial cell; not Polydeck facility CAD or manufacturing specification.",
+  "timing": {
+    "productionRate": 1.3,
+    "cameraRate": 0.45,
+    "cameraPeriod": 48,
+    "utilityRate": 1,
+    "pressRate": 1.25,
+    "robotTravelRate": 1.12,
+    "phaseSeconds": {
+      "clampEnd": 3,
+      "injectionEnd": 5,
+      "cureEnd": 7,
+      "openEnd": 10,
+      "ejectEnd": 11,
+      "approachEnd": 14,
+      "gripEnd": 16,
+      "transferEnd": 23,
+      "releaseEnd": 24,
+      "returnEnd": 31
+    },
+    "introPhase": 11,
+    "brakeStart": 22
+  }
 }
