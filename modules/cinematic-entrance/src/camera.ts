@@ -26,17 +26,17 @@ export class CameraDirector {
 //#region Pointer capture and bounded gesture state
 export class OrbitInputAdapter {
  private readonly ids=[-1,-1];private readonly xs=[0,0];private readonly ys=[0,0];
- constructor(private readonly element:HTMLElement,private readonly director:CameraDirector,private readonly changed:()=>void,signal:AbortSignal){
+ constructor(private readonly element:HTMLElement,private readonly director:CameraDirector,private readonly changed:()=>void,signal:AbortSignal,private readonly enabled:()=>boolean=()=>true){
   const on=(event:string,fn:EventListener,passive=true)=>element.addEventListener(event,fn,{signal,passive});
   on('pointerdown',e=>this.down(e as PointerEvent),false);on('pointermove',e=>this.move(e as PointerEvent),false);
   on('pointerup',e=>this.up(e as PointerEvent));on('pointercancel',e=>this.up(e as PointerEvent));on('lostpointercapture',e=>this.up(e as PointerEvent));
-  on('wheel',e=>{const w=e as WheelEvent;w.preventDefault();this.director.zoom(Math.exp(clamp(w.deltaY*(w.deltaMode===1?16:1),-500,500)*.0015));this.changed();},false);
+  on('wheel',e=>{if(!this.enabled())return;const w=e as WheelEvent;w.preventDefault();this.director.zoom(Math.exp(clamp(w.deltaY*(w.deltaMode===1?16:1),-500,500)*.0015));this.changed();},false);
   on('contextmenu',e=>e.preventDefault(),false);
   const commands:Record<string,()=>void>={ArrowLeft:()=>this.director.drag(-.12,0),ArrowRight:()=>this.director.drag(.12,0),ArrowUp:()=>this.director.drag(0,.08),ArrowDown:()=>this.director.drag(0,-.08),'+':()=>this.director.zoom(.9),'-':()=>this.director.zoom(1.1)};
-  on('keydown',e=>{const k=e as KeyboardEvent;const action=commands[k.key];if(!action)return;k.preventDefault();action();this.changed();});
+  on('keydown',e=>{const k=e as KeyboardEvent;const action=commands[k.key];if(!action||!this.enabled())return;k.preventDefault();action();this.changed();});
  }
- private down(e:PointerEvent):void{const i=this.ids.indexOf(-1);if(i<0||this.ids.includes(e.pointerId)||e.button!==0)return;e.preventDefault();this.ids[i]=e.pointerId;this.xs[i]=e.clientX;this.ys[i]=e.clientY;this.element.setPointerCapture(e.pointerId);this.element.focus({preventScroll:true});}
- private move(e:PointerEvent):void{const i=this.ids.indexOf(e.pointerId);if(i<0)return;e.preventDefault();const x=this.xs[i]!,y=this.ys[i]!,other=1-i;const dx=e.clientX-x,dy=e.clientY-y;this.xs[i]=e.clientX;this.ys[i]=e.clientY;if(this.ids[other]!==-1){const before=Math.hypot(x-this.xs[other]!,y-this.ys[other]!),after=Math.hypot(e.clientX-this.xs[other]!,e.clientY-this.ys[other]!);this.director.zoom(Math.max(4,before)/Math.max(4,after));}else{const size=Math.max(1,Math.min(this.element.clientWidth,this.element.clientHeight));this.director.drag(dx/size*2.6,dy/size*1.8);}this.changed();}
+ private down(e:PointerEvent):void{const i=this.ids.indexOf(-1);if(!this.enabled()||i<0||this.ids.includes(e.pointerId)||e.button!==0)return;e.preventDefault();this.ids[i]=e.pointerId;this.xs[i]=e.clientX;this.ys[i]=e.clientY;this.element.setPointerCapture(e.pointerId);this.element.focus({preventScroll:true});}
+ private move(e:PointerEvent):void{const i=this.ids.indexOf(e.pointerId);if(i<0||!this.enabled())return;e.preventDefault();const x=this.xs[i]!,y=this.ys[i]!,other=1-i;const dx=e.clientX-x,dy=e.clientY-y;this.xs[i]=e.clientX;this.ys[i]=e.clientY;if(this.ids[other]!==-1){const before=Math.hypot(x-this.xs[other]!,y-this.ys[other]!),after=Math.hypot(e.clientX-this.xs[other]!,e.clientY-this.ys[other]!);this.director.zoom(Math.max(4,before)/Math.max(4,after));}else{const size=Math.max(1,Math.min(this.element.clientWidth,this.element.clientHeight));this.director.drag(dx/size*2.6,dy/size*1.8);}this.changed();}
  private up(e:PointerEvent):void{const i=this.ids.indexOf(e.pointerId);if(i>=0)this.ids[i]=-1;}
 }
 //#endregion

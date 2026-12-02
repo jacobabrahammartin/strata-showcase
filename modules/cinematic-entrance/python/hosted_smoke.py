@@ -120,8 +120,29 @@ try:
                     page.locator('#camera-mode').click()
                     page.wait_for_function("STRATA.getCameraEvidence().mode === 'cinematic'", timeout=30000)
                     session.detach()
+                # Hold a mid-transition sample, then reverse without resetting manufacturing.
+                page.evaluate("STRATA.dispatch({type:'seek',tick:(22*8+1)*60})")
+                page.wait_for_function("STRATA.getSnapshot().tick >= (22*8+1)*60", timeout=30000)
+                before_entry = page.evaluate("STRATA.getSnapshot().tick")
+                page.locator('#enter').click()
+                page.evaluate("STRATA.setEntranceProgress(.58)")
+                page.wait_for_function("STRATA.getEntranceEvidence().progress === .58 && STRATA.getEntranceEvidence().fragmentVisible", timeout=30000)
+                mid = page.evaluate("STRATA.getEntranceEvidence()")
+                assert mid['stencilBits'] >= 1 and mid['stencil'] and mid['triangles']==1464 and mid['portalVisible'], mid
+                page.screenshot(path=str(EVIDENCE / f'{name}-portal-mid.png'), timeout=120000)
+                page.wait_for_function("(tick)=>STRATA.getSnapshot().tick>tick+5", arg=before_entry, timeout=30000)
+                page.locator('#cancel-entry').click()
+                page.wait_for_function("STRATA.getSnapshot().state === 'playing' && STRATA.getEntranceEvidence().progress === 0", timeout=30000)
+                assert page.evaluate("STRATA.getSnapshot().tick") > before_entry
+                page.locator('#enter').click()
+                page.wait_for_function("STRATA.getSnapshot().state === 'entered' && STRATA.getEntranceEvidence().destinationVisible", timeout=30000)
+                end_entry = page.evaluate("STRATA.getEntranceEvidence()")
+                assert end_entry['progress']==1 and not end_entry['fragmentVisible'] and end_entry['cardCount']==3, end_entry
+                page.screenshot(path=str(EVIDENCE / f'{name}-portal-destination.png'), timeout=120000)
+                page.locator('#back').click()
+                page.wait_for_function("STRATA.getSnapshot().state === 'playing' && STRATA.getEntranceEvidence().progress === 0", timeout=30000)
                 assert not errors and not external, (errors, external)
-                results.append({'profile': name, 'status': 'passed', 'overlap': overlap, 'readyProducts': ready, 'factory': factory, 'orbit': orbit, 'warmProducts': warm, 'laterProducts': later, 'motionStart': first, 'motionAfter': moved, 'approach': approach, 'transfer': transfer, **snapshot})
+                results.append({'profile': name, 'status': 'passed', 'overlap': overlap, 'readyProducts': ready, 'entranceMid': mid, 'entranceDestination': end_entry, 'factory': factory, 'orbit': orbit, 'warmProducts': warm, 'laterProducts': later, 'motionStart': first, 'motionAfter': moved, 'approach': approach, 'transfer': transfer, **snapshot})
             except Exception as exc:
                 results.append({'profile': name, 'status': 'failed', 'error': str(exc), 'pageErrors': errors, 'externalRequests': external})
                 raise

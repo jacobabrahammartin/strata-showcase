@@ -2,7 +2,7 @@
 from pathlib import Path
 import os, re, shutil
 ROOT=Path(__file__).resolve().parents[1]; OUT=ROOT/'dist';OUT.mkdir(exist_ok=True)
-paths=[ROOT/'build/cell.generated.js',ROOT/'build/kinematics.js',ROOT/'build/simulation.js',ROOT/'build/production.js',ROOT/'build/camera.js',ROOT/'src/panel-data.js',ROOT/'src/geometry.js',ROOT/'src/factory.js',ROOT/'src/runtime.js']
+paths=[ROOT/'build/cell.generated.js',ROOT/'build/kinematics.js',ROOT/'build/simulation.js',ROOT/'build/production.js',ROOT/'build/camera.js',ROOT/'build/entrance-transition.js',ROOT/'src/panel-data.js',ROOT/'src/geometry.js',ROOT/'src/factory.js',ROOT/'src/portal.js',ROOT/'src/runtime.js']
 def strip(source):
     source=re.sub(r'import\s+(?:\* as \w+|\{[^}]*\})\s+from\s+[\'\"][^\'\"]+[\'\"];?','',source)
     return re.sub(r'\bexport\s+(?=(?:const|class|function|let|var)\b)','',source)

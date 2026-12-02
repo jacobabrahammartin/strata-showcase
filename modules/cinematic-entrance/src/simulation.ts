@@ -5,7 +5,7 @@ export type Vec3 = readonly [number,number,number];
 export type Stage = 'clamp'|'inject'|'cure'|'open'|'eject'|'approach'|'grip'|'transfer'|'release'|'return'|'transport';
 export type Ownership = 'forming'|'mold'|'robot'|'conveyor'|'inspection'|'exit';
 export type Lifecycle = 'ready'|'playing'|'paused'|'suspended'|'transitioning'|'entered'|'faulted'|'disposed';
-export type Command = {type:'play'|'pause'|'reset'|'enter'|'complete'|'suspend'|'resume'|'dispose'}|{type:'seek';tick:number};
+export type Command = {type:'play'|'pause'|'reset'|'enter'|'complete'|'cancel'|'return'|'suspend'|'resume'|'dispose'}|{type:'seek';tick:number};
 export const HZ=60, PERIOD=CELL.cycleSeconds, CYCLE_TICKS=HZ*PERIOD;
 // Begin the public cinematic during the extraction approach.
 export const INTRO_TICK=(CELL.conveyor.preRollCycles*PERIOD+CELL.timing.introPhase)*HZ;
@@ -120,7 +120,7 @@ export class SimulationClock {
  sample(ms:number):number{const delta=this.last<0?0:Math.max(0,(ms-this.last)/1000);this.last=ms;this.accumulator+=delta*HZ;const whole=Math.floor(this.accumulator+1e-9);this.accumulator-=whole;this.tick+=whole;return this.tick+Math.max(0,this.accumulator);}
  rebase():void{this.last=-1;}
 }
-const transitions:Partial<Record<Lifecycle,Partial<Record<Command['type'],Lifecycle>>>>={ready:{play:'playing',dispose:'disposed'},playing:{pause:'paused',suspend:'suspended',enter:'transitioning',dispose:'disposed'},paused:{play:'playing',suspend:'suspended',enter:'transitioning',dispose:'disposed'},suspended:{resume:'playing',dispose:'disposed'},transitioning:{complete:'entered',reset:'playing',dispose:'disposed'},entered:{reset:'playing',dispose:'disposed'},faulted:{dispose:'disposed'}};
+const transitions:Partial<Record<Lifecycle,Partial<Record<Command['type'],Lifecycle>>>>={ready:{play:'playing',dispose:'disposed'},playing:{pause:'paused',suspend:'suspended',enter:'transitioning',dispose:'disposed'},paused:{play:'playing',suspend:'suspended',enter:'transitioning',dispose:'disposed'},suspended:{resume:'playing',dispose:'disposed'},transitioning:{complete:'entered',cancel:'playing',reset:'playing',dispose:'disposed'},entered:{return:'transitioning',reset:'playing',dispose:'disposed'},faulted:{dispose:'disposed'}};
 export class EntranceMachine {
  state:Lifecycle='ready';readonly clock=new SimulationClock();
  dispatch(c:Command):Lifecycle{switch(c.type){case 'seek':this.clock.reset(c.tick);break;case 'reset':this.clock.reset();break;default:break;}const next=transitions[this.state]?.[c.type]??this.state;this.state=next;this.clock.rebase();return next;}
@@ -144,6 +144,9 @@ export class PlaybackDomains {
   this.hostOrigin=hostTick;this.productionOrigin=productionTick;
   this.cameraOrigin=this.cameraTick;this.utilityOrigin=this.utilityTick;
   this.sample(hostTick);
+ }
+ restoreCamera(hostTick:number,cameraTick:number):void {
+  this.seek(hostTick,this.productionTick);this.cameraOrigin=cameraTick;this.cameraTick=cameraTick;
  }
  reset(hostTick=0,productionTick=0,cameraTick=0):void {
   this.hostOrigin=hostTick;this.productionOrigin=productionTick;
