@@ -24,7 +24,7 @@ try:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, args=['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-dev-shm-usage'])
         for name, width, height in [('desktop', 1280, 720), ('portrait', 390, 844), ('landscape', 844, 390)]:
-            page = browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1)
+            page = browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1, has_touch=name=='portrait')
             errors = []
             external = []
             page.on('pageerror', lambda e: errors.append(str(e)))
@@ -100,8 +100,28 @@ try:
                 page.wait_for_function("(p) => STRATA.getCameraEvidence().pose.x !== p.x", arg=orbit['pose'], timeout=30000)
                 page.locator('#camera-mode').click()
                 page.wait_for_function("STRATA.getCameraEvidence().mode === 'cinematic'", timeout=30000)
+                if name == 'portrait':
+                    session = page.context.new_cdp_session(page)
+                    def touch(kind, points):
+                        session.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [{'x': px, 'y': py, 'id': index} for index, (px, py) in enumerate(points)]})
+                    before_touch = page.evaluate("STRATA.getCameraEvidence()")
+                    touch('touchStart', [(x,y)])
+                    touch('touchMove', [(x+25,y+12)])
+                    touch('touchEnd', [])
+                    page.wait_for_function("STRATA.getCameraEvidence().mode === 'orbit'", timeout=30000)
+                    touch_orbit = page.evaluate("STRATA.getCameraEvidence()")
+                    assert touch_orbit['pose'] != before_touch['pose'], (before_touch,touch_orbit)
+                    def radius(p):
+                        return sum((p[k]-p['t'+k])**2 for k in 'xyz')**.5
+                    touch('touchStart', [(x-20,y),(x+20,y)])
+                    touch('touchMove', [(x-50,y),(x+50,y)])
+                    touch('touchEnd', [])
+                    page.wait_for_function("(p) => {const q=STRATA.getCameraEvidence().pose;return Math.hypot(q.x-q.tx,q.y-q.ty,q.z-q.tz)<p-.1;}", arg=radius(touch_orbit['pose']), timeout=30000)
+                    page.locator('#camera-mode').click()
+                    page.wait_for_function("STRATA.getCameraEvidence().mode === 'cinematic'", timeout=30000)
+                    session.detach()
                 assert not errors and not external, (errors, external)
-                results.append({'profile': name, 'status': 'passed', 'overlap': overlap, 'readyProducts': ready, 'warmProducts': warm, 'laterProducts': later, 'motionStart': first, 'motionAfter': moved, 'approach': approach, 'transfer': transfer, **snapshot})
+                results.append({'profile': name, 'status': 'passed', 'overlap': overlap, 'readyProducts': ready, 'factory': factory, 'orbit': orbit, 'warmProducts': warm, 'laterProducts': later, 'motionStart': first, 'motionAfter': moved, 'approach': approach, 'transfer': transfer, **snapshot})
             except Exception as exc:
                 results.append({'profile': name, 'status': 'failed', 'error': str(exc), 'pageErrors': errors, 'externalRequests': external})
                 raise
