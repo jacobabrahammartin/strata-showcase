@@ -43,6 +43,11 @@ try:
                 first = page.evaluate("STRATA.getMotionEvidence()")
                 page.wait_for_function("(a) => { const b=STRATA.getMotionEvidence(); return b.appliedTick > a.appliedTick && Math.hypot(...b.tool.map((v,i)=>v-a.tool[i])) > 0.035 && Math.abs(b.fanAngle-a.fanAngle)>0.03; }", arg=first, timeout=120000)
                 moved = page.evaluate("STRATA.getMotionEvidence()")
+                dp = moved['appliedTick'] - first['appliedTick']
+                dc = moved['cameraTick'] - first['cameraTick']
+                du = moved['utilityTick'] - first['utilityTick']
+                assert dp > 0 and abs(dc/dp - .45/1.3) < 1e-6, (first,moved)
+                assert abs(du/dp - 1/1.3) < 1e-6, (first,moved)
                 page.evaluate("STRATA.dispatch({type:'pause'}); STRATA.dispatch({type:'seek',tick:24*60})")
                 page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1440", timeout=30000)
                 approach = page.evaluate("STRATA.getMotionEvidence()")
@@ -51,6 +56,8 @@ try:
                 page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1800", timeout=30000)
                 transfer = page.evaluate("STRATA.getMotionEvidence()")
                 assert sum((a-b)**2 for a,b in zip(approach['tool'],transfer['tool'])) > .1, (approach,transfer)
+                assert approach['cameraTick'] == transfer['cameraTick'] and approach['camera'] == transfer['camera'], (approach,transfer)
+                assert approach['utilityTick'] == transfer['utilityTick'], (approach,transfer)
                 page.screenshot(path=str(EVIDENCE / f'{name}.png'), timeout=120000)
                 snapshot = page.evaluate("""() => ({state: STRATA.getSnapshot().state, tick: STRATA.getSnapshot().tick, owner: STRATA.getSnapshot().owner, width: document.querySelector('canvas').width, height: document.querySelector('canvas').height, overflow: document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight, diagnostics: document.querySelector('#diagnostics').textContent})""")
                 assert snapshot['state'] == 'paused' and snapshot['tick'] == 1800, snapshot

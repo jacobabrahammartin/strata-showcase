@@ -81,7 +81,7 @@ export function createUtilityMotion(scene,b){
   seq(5,i=>i*Math.PI*2/5).forEach(a=>{const blade=group(fan,0,0,0);blade.rotation.z=a;const part=b.box(blade,'steel',.155,0,0,.20,.075,.022,.009);part.rotation.z=.32;});
   return fan;
  });
- const apply=s=>fans.forEach((fan,i)=>{fan.rotation.z=s.tick/HZ*(3.1+i*.3)+i*.4;});
+ const apply=(_snapshot,utilityTick)=>fans.forEach((fan,i)=>{fan.rotation.z=utilityTick/HZ*(3.1+i*.3)+i*.4;});
  return {fan:fans[0],apply};
 }
 //#endregion

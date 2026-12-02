@@ -9,13 +9,16 @@ export type Command = {type:'play'|'pause'|'reset'|'enter'|'complete'|'suspend'|
 export const HZ=60, PERIOD=CELL.cycleSeconds, CYCLE_TICKS=HZ*PERIOD;
 // Begin the public cinematic during the extraction approach.
 export const INTRO_TICK=23*HZ;
+// Independent time domains, all evaluated from the same host clock.
+export const PLAYBACK=Object.freeze({production:1.3,camera:.45,utility:1,press:1.25,robotTravel:1.12});
 export const BASE:Vec3=CELL.robot.base;
 export const SHOULDER=CELL.robot.shoulderHeight, UPPER=CELL.robot.upperLength, FORE=CELL.robot.foreLength;
 export const MOLD:Vec3=CELL.mold.center;
 export const BELT:Vec3=CELL.conveyor.start;
 export const EXIT=CELL.conveyor.end[0], ROLLER_RADIUS=CELL.conveyor.rollerRadius;
 export const GRIP_OFFSET=CELL.robot.gripOffset;
-export const BELT_SPEED=CELL.conveyor.speedMps;
+// Convert physical conveyor speed to authored production seconds.
+export const BELT_SPEED=CELL.conveyor.speedMps/PLAYBACK.production;
 export const PRODUCT_CAPACITY=CELL.conveyor.poolCapacity;
 export interface Snapshot extends WristPose {tick:number;cycle:number;time:number;stage:Stage;owner:Ownership;platen:number;ejector:number;toolX:number;toolY:number;toolZ:number;toolAngle:number;jaw:number;panelX:number;panelY:number;panelZ:number;panelAngle:number;roller:number;productId:number;yaw:number;shoulder:number;elbow:number;reachError:number;}
 //#endregion
@@ -31,7 +34,7 @@ interface Track {readonly t:number;readonly x:number;readonly y:number;readonly 
 const keys:readonly Track[]=[
  {t:0,x:.7,y:2.72,z:.15,a:0},{t:7,x:.85,y:2.62,z:.35,a:0},
  {t:13,x:.95,y:2.58,z:.48,a:0},{t:19,x:.7,y:2.72,z:.15,a:0},{t:22,x:.7,y:2.72,z:.15,a:0},
- {t:24,x:-1.35,y:2.75,z:.7,a:-Math.PI/2},{t:26,x:-2.32,y:1.65,z:0,a:-Math.PI/2},
+ {t:24.5,x:-1.35,y:2.75,z:.7,a:-Math.PI/2},{t:26,x:-2.32,y:1.65,z:0,a:-Math.PI/2},
  {t:28,x:-2.32,y:1.65,z:0,a:-Math.PI/2},{t:30,x:-1.65,y:2.35,z:.6,a:-Math.PI/2},
  {t:32,x:.1,y:2.65,z:1.6,a:-.65},{t:35,x:BELT[0],y:BELT[1]+GRIP_OFFSET,z:BELT[2],a:0},
  {t:36,x:BELT[0],y:BELT[1]+GRIP_OFFSET,z:BELT[2],a:0},{t:38,x:1.45,y:2.35,z:1.4,a:0},
@@ -40,8 +43,8 @@ export const createSnapshot=():Snapshot=>({tick:0,cycle:0,time:0,stage:'clamp',o
 export function evaluate(tick:number,out:Snapshot):Snapshot {
  const absolute=Math.max(0,tick)/HZ; const t=absolute%PERIOD;
  out.tick=tick;out.cycle=Math.floor(absolute/PERIOD);out.productId=out.cycle;out.time=t;out.stage=stageAt(t);
- out.platen=CELL.mold.stroke*(1-phase(t,0,5)+phase(t,18,22));out.ejector=.16*(phase(t,22,23)-phase(t,28,30));
- const i=Math.max(1,keys.findIndex(k=>t<k.t));const a=keys[i-1]!,b=keys[i]!;const s=phase(t,a.t,b.t);
+ out.platen=CELL.mold.stroke*(1-phase(t,0,5/PLAYBACK.press)+phase(t,18,18+4/PLAYBACK.press));out.ejector=.16*(phase(t,22,23)-phase(t,28,30));
+ const i=Math.max(1,keys.findIndex(k=>t<k.t));const a=keys[i-1]!,b=keys[i]!;const rate=a.t>=28&&a.t<43?PLAYBACK.robotTravel:1;const s=phase(t,b.t-(b.t-a.t)/rate,b.t);
  out.toolX=mix(a.x,b.x,s);out.toolY=mix(a.y,b.y,s);out.toolZ=mix(a.z,b.z,s);out.toolAngle=mix(a.a,b.a,s);
  out.jaw=1-phase(t,26,28)+phase(t,35,36);
  out.owner=t<28?'mold':t<36?'robot':beltDistance(absolute)-beltDistance(out.cycle*PERIOD+36)<EXIT-BELT[0]?'conveyor':'exit';
@@ -93,5 +96,30 @@ const transitions:Partial<Record<Lifecycle,Partial<Record<Command['type'],Lifecy
 export class EntranceMachine {
  state:Lifecycle='ready';readonly clock=new SimulationClock();
  dispatch(c:Command):Lifecycle{switch(c.type){case 'seek':this.clock.reset(c.tick);break;case 'reset':this.clock.reset();break;default:break;}const next=transitions[this.state]?.[c.type]??this.state;this.state=next;this.clock.rebase();return next;}
+}
+//#endregion
+
+//#region Independent temporal domains
+/** Pure anchored projections of a single host clock. No secondary clocks or callbacks. */
+export class PlaybackDomains {
+ productionTick=INTRO_TICK; cameraTick=INTRO_TICK; utilityTick=0;
+ private hostOrigin=INTRO_TICK; private productionOrigin=INTRO_TICK;
+ private cameraOrigin=INTRO_TICK; private utilityOrigin=0;
+ sample(hostTick:number):void {
+  const delta=hostTick-this.hostOrigin;
+  this.productionTick=this.productionOrigin+delta*PLAYBACK.production;
+  this.cameraTick=this.cameraOrigin+delta*PLAYBACK.camera;
+  this.utilityTick=this.utilityOrigin+delta*PLAYBACK.utility;
+ }
+ /** Seeking production alone must never alter camera position or utility phase. */
+ seek(hostTick:number,productionTick:number):void {
+  this.hostOrigin=hostTick;this.productionOrigin=productionTick;
+  this.cameraOrigin=this.cameraTick;this.utilityOrigin=this.utilityTick;
+  this.sample(hostTick);
+ }
+ reset(hostTick=0,productionTick=0,cameraTick=0):void {
+  this.hostOrigin=hostTick;this.productionOrigin=productionTick;
+  this.cameraOrigin=cameraTick;this.utilityOrigin=0;this.sample(hostTick);
+ }
 }
 //#endregion
