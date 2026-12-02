@@ -34,3 +34,30 @@ export class Builder {
 }
 export const seq=(n,fn)=>Array.from({length:n},(_,i)=>fn(i));
 //#endregion
+
+ //#region Cached rigid-part batching (construction only)
+export function batchRigidMeshes(root,registry){
+ let removed=0,created=0;
+ const parents=[];root.traverse(o=>{parents.push(o);});
+ parents.forEach(parent=>{
+  const groups=new Map();
+  parent.children.forEach(o=>{
+   if(!o.isMesh||o.isInstancedMesh||o.userData.dynamic||Array.isArray(o.material)||o.material.transparent||!o.geometry.getAttribute('uv'))return;
+   const key=[o.material.uuid,o.castShadow,o.receiveShadow].join('/');const list=groups.get(key)??[];list.push(o);groups.set(key,list);
+  });
+  groups.forEach(list=>{
+   if(list.length<2)return;
+   list.forEach(o=>o.updateMatrix());
+   const signature='rigid-batch/'+list.map(o=>o.geometry.uuid+':'+o.matrix.elements.join(',')).join('|');
+   const merged=registry.get(signature,()=>{
+    const parts=list.map(o=>{const g=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();g.applyMatrix4(o.matrix);return g;});
+    const out=new T.BufferGeometry();
+    ['position','normal','uv'].forEach(name=>{const attrs=parts.map(g=>g.getAttribute(name)),size=attrs[0].itemSize,total=attrs.reduce((n,a)=>n+a.array.length,0),data=new Float32Array(total);let offset=0;attrs.forEach(a=>{data.set(a.array,offset);offset+=a.array.length;});out.setAttribute(name,new T.BufferAttribute(data,size));});
+    parts.forEach(g=>g.dispose());out.computeBoundingSphere();return out;
+   });
+   const first=list[0],batch=new T.Mesh(merged,first.material);batch.castShadow=first.castShadow;batch.receiveShadow=first.receiveShadow;batch.name='Rigid material batch';
+   parent.add(batch);list.forEach(o=>parent.remove(o));removed+=list.length;created++;
+  });
+ });return {removed,created,saved:removed-created};
+}
+//#endregion

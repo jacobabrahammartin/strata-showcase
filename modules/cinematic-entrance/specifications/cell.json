@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "units": "meters",
   "coordinateSystem": "right-handed-y-up",
   "cycleSeconds": 22,
@@ -81,5 +81,27 @@
       "ejectEnd": 18,
       "retractEnd": 8
     }
+  },
+  "factory": {
+    "physicalReferenceCycleSeconds": 120,
+    "referenceIsIllustrative": true,
+    "cells": [
+      {
+        "id": "A",
+        "z": 0,
+        "phaseFraction": 0
+      },
+      {
+        "id": "B",
+        "z": -6,
+        "phaseFraction": 0.3333333333333333
+      },
+      {
+        "id": "C",
+        "z": -12,
+        "phaseFraction": 0.6666666666666666
+      }
+    ],
+    "minimumLaneSpacing": 6
   }
 }

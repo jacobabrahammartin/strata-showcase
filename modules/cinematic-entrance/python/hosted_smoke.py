@@ -42,6 +42,10 @@ try:
                 page.wait_for_function("STRATA.getMotionEvidence().appliedTick >= 6660 && STRATA.getMotionEvidence().renderCalls > 0", timeout=120000)
                 first = page.evaluate("STRATA.getMotionEvidence()")
                 warm = page.evaluate("STRATA.getProductEvidence()")
+                factory = page.evaluate("STRATA.getFactoryEvidence()")
+                assert len(factory['cells']) == 3 and len({c['stage'] for c in factory['cells']}) >= 2, factory
+                assert len({p['globalId'] for c in factory['cells'] for p in c['products'] if p['visible']}) >= 9, factory
+                assert factory['batchSavings'] > 0, factory
                 assert len([p for p in warm if p['visible']]) >= 3, warm
                 assert any(p['owner']=='inspection' for p in warm), warm
                 page.wait_for_function("(a) => { const b=STRATA.getMotionEvidence(); return b.appliedTick > a.appliedTick && Math.hypot(...b.tool.map((v,i)=>v-a.tool[i])) > 0.035 && Math.abs(b.fanAngle-a.fanAngle)>0.03; }", arg=first, timeout=120000)
@@ -83,6 +87,19 @@ try:
                 assert snapshot['state'] == 'paused' and snapshot['tick'] == 480, snapshot
                 assert snapshot['width'] > 0 and snapshot['height'] > 0 and not snapshot['overflow'], snapshot
                 assert snapshot['diagnostics'] and int(snapshot['diagnostics'].split()[0]) > 0, snapshot
+                page.evaluate("STRATA.dispatch({type:'play'})")
+                bounds = page.locator('#viewport canvas').bounding_box()
+                x, y = bounds['width']*.55, bounds['height']*.45
+                page.mouse.move(x,y); page.mouse.down(); page.mouse.move(x+35,y+15,steps=4); page.mouse.up()
+                page.wait_for_function("STRATA.getCameraEvidence().mode === 'orbit'", timeout=30000)
+                orbit = page.evaluate("STRATA.getCameraEvidence()")
+                page.wait_for_function("(tick) => STRATA.getSnapshot().tick > tick+5", arg=snapshot['tick'], timeout=30000)
+                manual = page.evaluate("STRATA.getCameraEvidence()")
+                assert orbit['pose']==manual['pose'], (orbit,manual)
+                page.mouse.wheel(0,-120)
+                page.wait_for_function("(p) => STRATA.getCameraEvidence().pose.x !== p.x", arg=orbit['pose'], timeout=30000)
+                page.locator('#camera-mode').click()
+                page.wait_for_function("STRATA.getCameraEvidence().mode === 'cinematic'", timeout=30000)
                 assert not errors and not external, (errors, external)
                 results.append({'profile': name, 'status': 'passed', 'overlap': overlap, 'readyProducts': ready, 'warmProducts': warm, 'laterProducts': later, 'motionStart': first, 'motionAfter': moved, 'approach': approach, 'transfer': transfer, **snapshot})
             except Exception as exc:
