@@ -36,12 +36,12 @@ export function createPress(scene,b){
  const moving=group(p,-2.42,1.65,0);b.box(moving,'steel',0,0,0,.28,1.52,1.28);b.box(moving,'dark',-.17,0,0,.15,1.0,.83);b.box(moving,'steel',-.13,0,0,.095,.91,.74);
  // Cavity perimeter aligned to the product envelope, not a filled decorative block.
  const rim=.028,depth=thickness+.002;[-1,1].forEach(sign=>{b.box(moving,'steel',-.21,sign*(width/2+rim/2),0,depth,rim,length+2*rim,.003);b.box(moving,'steel',-.21,0,sign*(length/2+rim/2),depth,width,rim,.003);});b.bolts(moving,[-.55,.55].flatMap(y=>[-.49,.49].map(z=>[.16,y,z,0,0,Math.PI/2])));
- b.cyl(p,'dark',-4.25,1.65,0,.25,1.1,'x');b.cyl(p,'chrome',-3.77,1.65,0,.13,.7,'x');b.cyl(p,'steel',-4.8,1.65,0,.35,.23,'x');
+ b.cyl(p,'dark',-4.25,1.65,0,.25,1.1,'x');const injectionRod=b.cyl(p,'chrome',-3.77,1.65,0,.13,.7,'x');b.cyl(p,'steel',-4.8,1.65,0,.35,.23,'x');
  const hopper=mesh(p,b.g.lathe([[0,0],[.12,0],[.12,.28],[.43,.78],[.43,.96],[.4,1.0],[0,1.0]]),b.m.get('steel'),-4.65,2.93,0);hopper.castShadow=true;
  b.box(p,'paint',-5.7,1.65,1.27,.9,1.2,.22,.04);b.box(p,'black',-5.7,1.87,1.4,.76,.49,.08);b.box(p,'glow',-5.7,1.87,1.45,.67,.39,.02);b.cyl(p,'red',-5.43,1.3,1.45,.085,.07,'z');
  b.box(p,'yellow',-4.2,.81,1.02,2.2,.07,.07);b.box(p,'yellow',-4.2,2.99,1.02,2.2,.07,.07);b.box(p,'glass',-4.2,1.9,1.03,2.12,2.1,.015,.003);
  const ejector=group(p,MOLD[0],MOLD[1],MOLD[2]);b.cyl(ejector,'chrome',-.12,0,0,.04,.25,'x');
- return {moving,ejector,apply(s){moving.position.x=-2.42+s.platen;ejector.position.x=MOLD[0]+s.ejector;}};
+ return {moving,ejector,apply(s){moving.position.x=-2.42+s.platen;ejector.position.x=MOLD[0]+s.ejector;injectionRod.position.x=-3.77+.12*s.injection;}};
 }
 //#endregion
 //#region Industrial robot: yaw, shoulder, elbow, orientation wrist
@@ -69,7 +69,7 @@ export function createConveyor(scene,b){const root=group(scene);const mid=(BELT[
  b.instances(root,b.g.box(.04,.05,.07,.004),'chrome',seq(65,i=>[mid-len/2+.12+i*(len-.24)/64,.72,z+.55]));
  b.box(root,'yellow',mid+1.2,1.33,z-.62,.07,1.1,.07,.01);b.box(root,'dark',mid+1.2,1.87,z-.42,.12,.10,.35,.015);b.box(root,'green',mid+1.2,1.87,z-.23,.06,.06,.02,.003);
  let lastRoller=NaN;return {apply(s){if(lastRoller===s.roller)return;lastRoller=s.roller;spin.setFromAxisAngle(axis,-s.roller);tmp.quaternion.copy(tilt).multiply(spin);for(let i=0;i<n;i++){tmp.position.set(start+i*spacing,BELT[1]-ROLLER_RADIUS-CELL.panel.thickness/2,z);tmp.updateMatrix();rollers.setMatrixAt(i,tmp.matrix);marks.setMatrixAt(i,tmp.matrix);}rollers.instanceMatrix.needsUpdate=true;marks.instanceMatrix.needsUpdate=true;},root};}
-export function createProducts(scene,b){const slots=seq(PRODUCT_CAPACITY,slot=>({pose:createProductPose(slot),panel:mesh(scene,b.g.panel(),b.m.get('red'))}));slots.forEach(({panel},i)=>panel.name=`manufactured-panel-slot-${i}`);return {getEvidence:()=>slots.map(({pose,panel})=>({id:pose.id,generation:pose.generation,owner:pose.owner,x:panel.position.x,visible:panel.visible})),apply(s){slots.forEach(({pose,panel})=>{evaluateProduct(s,pose);panel.position.set(pose.x,pose.y,pose.z);panel.rotation.set(0,0,pose.angle);panel.visible=pose.owner!=='exit';panel.userData.productId=pose.id;panel.userData.generation=pose.generation;});},panel:slots[0].panel};}
+export function createProducts(scene,b){const slots=seq(PRODUCT_CAPACITY,slot=>({pose:createProductPose(slot),panel:mesh(scene,b.g.panel(),b.m.get('red'))}));slots.forEach(({panel},i)=>panel.name=`manufactured-panel-slot-${i}`);return {getEvidence:()=>slots.map(({pose,panel})=>({id:pose.id,generation:pose.generation,owner:pose.owner,x:panel.position.x,visible:panel.visible})),apply(s){slots.forEach(({pose,panel})=>{evaluateProduct(s,pose);panel.position.set(pose.x,pose.y,pose.z);panel.rotation.set(0,0,pose.angle);panel.visible=pose.owner!=='exit'&&pose.owner!=='forming';panel.userData.productId=pose.id;panel.userData.generation=pose.generation;});},panel:slots[0].panel};}
 //#endregion
 
 //#region Deterministic visible auxiliary equipment
