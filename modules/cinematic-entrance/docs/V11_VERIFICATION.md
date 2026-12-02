@@ -1,0 +1,16 @@
+# V1.1 alpha — Mechanical convergence and rendering refinement
+
+Preserves the V1.0 application, geometry compiler, original tests, preview interface, keyboard controls, production sequence and public event. Existing main STRATA repository root remains separate.
+
+## Local evidence
+- 12 Node tests + 3 Python tests passed. Strict TypeScript core compilation passed. All three JavaScript renderer adapters and packed module passed syntax checks.
+- 2,881 sampled six-joint poses: forward tool rotation agrees with target; each illustrative joint angle within ±3.1 rad; wrist conditioning metric > 0.4; sampled angular velocity < 6 rad/s. These are model-specific numerical checks, not validation of real industrial robot hardware or continuous jerk/collision certification.
+- 14,400 samples across five production cycles: bounded two-slot generational product ownership, previous product remains on belt as next mold cycle starts. Handoffs and belt displacement continuous at tested boundaries. No full scene collision audit.
+- 35-aperture panel, 1,464 triangles, zero boundary edges, positive volume, Euler -68. Original panel retained. Machine dimensions generated from one JSON descriptor for core; additional dimensions still authored in assembly scripts. Tool pins and cavity rim derive from panel descriptor, but full solid Boolean core/cavity, draft and interference verification outstanding.
+- Runtime changes: shared constant/ramped conveyor motion, skip unchanged mechanical updates and stationary roller uploads, preallocated analytical cable normals, frozen static transforms, six-axis wrist numeric solver, 1024px procedural surface maps, keyframed camera tracks, top-right main border path, typed entrance-completion command. These are source changes, not GPU benchmark results.
+
+## Remaining limitations — not a final release
+The npm registry remains unavailable in the local execution environment (EAI_AGAIN). Build locally produced a CDN-dependent preview only; hosted workflow requires local genuine Three.js and successful browser smoke tests. No native rendered screenshot, device FPS or photorealism claim. Rendering adapters remain JavaScript; strict TypeScript applies to simulation/spec/kinematics only. Full rendering-layer typing, offline asset generation for all assemblies, true spatial batching, measured allocation/pooling/GPU budget, full collision and swept-volume checks, physical jerk limits, exact tooling, photorealistic reference renders, baked GI, local reflections, physical DOF, WebGPU/TSL, portal, fully independent portrait paths, adaptive quality and full context recovery remain outstanding. Prior donor source not incorporated. All V1.0 acceptance gates remain in docs/VERIFICATION.md.
+
+## Publishing
+Feature branch workflow compiles module, requires genuine local Three.js, exercises desktop/portrait/landscape WebGL and packages the latest main index.html unchanged alongside cinematic-entrance/. It does not merge into or write to main. GitHub Pages must be configured for GitHub Actions and environment must permit the feature branch. A successful artifact alone is not a live deployment. Current repository root contains only index.html, README.md and .nojekyll; if production later uses additional assets, update the site composition whitelist. No verified deployment is claimed by this report.

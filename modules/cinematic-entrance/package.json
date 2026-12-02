@@ -1,0 +1,17 @@
+{
+  "name": "strata-cinematic-entrance",
+  "version": "1.1.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:core": "tsc -p tsconfig.json",
+    "test": "python python/compile_assets.py && npm run build:core && node --test tests/*.test.mjs && python python/test_assets.py",
+    "build": "python python/compile_assets.py && npm run build:core && python python/package_web.py"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3"
+  }
+}

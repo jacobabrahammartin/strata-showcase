@@ -1,0 +1,10 @@
+{
+  "vertices": 664,
+  "triangles": 1464,
+  "edges": 2196,
+  "volumeM3": 0.01935521866666667,
+  "boundaryEdges": 0,
+  "apertures": 35,
+  "euler": -68,
+  "sha256": "a2108080ccb168b39309120e15f124d66db8cfe57a181e3540d4244db1528712"
+}

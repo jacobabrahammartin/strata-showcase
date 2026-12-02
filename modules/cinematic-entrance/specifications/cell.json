@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 2,
+  "units": "meters",
+  "coordinateSystem": "right-handed-y-up",
+  "cycleSeconds": 48,
+  "panel": {
+    "width": 0.84,
+    "length": 0.64,
+    "thickness": 0.065,
+    "rows": 5,
+    "columns": 7,
+    "rib": 0.032,
+    "draft": 0.004,
+    "bevel": 0.003
+  },
+  "robot": {
+    "base": [
+      0,
+      0,
+      -0.5
+    ],
+    "shoulderHeight": 1.22,
+    "upperLength": 1.72,
+    "foreLength": 1.66,
+    "jointLimitRadians": 3.1,
+    "gripOffset": 0.15
+  },
+  "mold": {
+    "center": [
+      -2.63,
+      1.65,
+      0.0
+    ],
+    "stroke": 1.25,
+    "toolClearance": 0.0006
+  },
+  "conveyor": {
+    "start": [
+      1.75,
+      0.93,
+      1.25
+    ],
+    "end": [
+      6.2,
+      0.93,
+      1.25
+    ],
+    "rollerRadius": 0.055,
+    "speedMps": 0.14,
+    "poolCapacity": 2
+  },
+  "provenance": "Original illustrative industrial cell; not Polydeck facility CAD or manufacturing specification."
+}

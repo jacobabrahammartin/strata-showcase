@@ -1,0 +1,80 @@
+name: STRATA cinematic entrance preview
+on:
+  push:
+    branches: ['feature/cinematic-entrance']
+    paths: ['modules/cinematic-entrance/**', '.github/workflows/cinematic-entrance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: strata-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: modules/cinematic-entrance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install genuine pinned dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Compile and test
+        env:
+          STRATA_REQUIRE_LOCAL_THREE: '1'
+        run: |
+          npm test
+          npm run build
+      - name: Install browser verification tooling
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Verify live Three.js over HTTP
+        run: python python/hosted_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinematic-browser-evidence
+          path: modules/cinematic-entrance/smoke-evidence/
+          if-no-files-found: ignore
+      - name: Checkout unchanged production content
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: production-snapshot
+      - name: Assemble combined site without modifying main
+        working-directory: .
+        run: |
+          mkdir -p publish/cinematic-entrance
+          test -f production-snapshot/index.html
+          cp -a production-snapshot/index.html publish/index.html
+          touch publish/.nojekyll
+          cp -a modules/cinematic-entrance/dist/. publish/cinematic-entrance/
+          cmp production-snapshot/index.html publish/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-combined-site
+          path: publish/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: publish/
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish preserved main plus independent preview
+        id: deployment
+        uses: actions/deploy-pages@v4

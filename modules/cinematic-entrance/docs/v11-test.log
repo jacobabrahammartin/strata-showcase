@@ -1,0 +1,96 @@
+
+> strata-cinematic-entrance@1.1.0-alpha.1 test
+> python python/compile_assets.py && npm run build:core && node --test tests/*.test.mjs && python python/test_assets.py
+
+{'vertices': 664, 'triangles': 1464, 'edges': 2196, 'volumeM3': 0.01935521866666667, 'boundaryEdges': 0, 'apertures': 35, 'euler': -68}
+
+> strata-cinematic-entrance@1.1.0-alpha.1 build:core
+> tsc -p tsconfig.json
+
+TAP version 13
+# Subtest: six-axis wrist forward rotation agrees with desired tool pose; illustrative limits and conditioning
+ok 1 - six-axis wrist forward rotation agrees with desired tool pose; illustrative limits and conditioning
+  ---
+  duration_ms: 40.74627
+  type: 'test'
+  ...
+# Subtest: bounded pool preserves two product identities and overlapping production across five cycles
+ok 2 - bounded pool preserves two product identities and overlapping production across five cycles
+  ---
+  duration_ms: 35.530782
+  type: 'test'
+  ...
+# Subtest: continuous belt displacement at cycle and acceleration boundaries
+ok 3 - continuous belt displacement at cycle and acceleration boundaries
+  ---
+  duration_ms: 0.188439
+  type: 'test'
+  ...
+# Subtest: older product exits within the next cycle and pool does not recycle visible product
+ok 4 - older product exits within the next cycle and pool does not recycle visible product
+  ---
+  duration_ms: 0.110974
+  type: 'test'
+  ...
+# Subtest: entrance completes only through legal lifecycle command
+ok 5 - entrance completes only through legal lifecycle command
+  ---
+  duration_ms: 0.171103
+  type: 'test'
+  ...
+# Subtest: all sampled targets reachable and forward kinematics agree
+ok 6 - all sampled targets reachable and forward kinematics agree
+  ---
+  duration_ms: 15.617332
+  type: 'test'
+  ...
+# Subtest: product handoffs continuous at grip and release
+ok 7 - product handoffs continuous at grip and release
+  ---
+  duration_ms: 0.249719
+  type: 'test'
+  ...
+# Subtest: machine loop closes with consistent mechanical pose
+ok 8 - machine loop closes with consistent mechanical pose
+  ---
+  duration_ms: 0.130944
+  type: 'test'
+  ...
+# Subtest: replay deterministic
+ok 9 - replay deterministic
+  ---
+  duration_ms: 4.521052
+  type: 'test'
+  ...
+# Subtest: clock equal after regular 30/60/120 fps schedules
+ok 10 - clock equal after regular 30/60/120 fps schedules
+  ---
+  duration_ms: 0.772162
+  type: 'test'
+  ...
+# Subtest: state machine rejects invalid transitions and resets
+ok 11 - state machine rejects invalid transitions and resets
+  ---
+  duration_ms: 0.172865
+  type: 'test'
+  ...
+# Subtest: roller displacement follows no-slip relation
+ok 12 - roller displacement follows no-slip relation
+  ---
+  duration_ms: 0.17583
+  type: 'test'
+  ...
+1..12
+# tests 12
+# suites 0
+# pass 12
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 148.429066
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.101s
+
+OK
