@@ -41,6 +41,9 @@ try:
                 page.wait_for_function("window.STRATA && document.querySelector('#loading').hidden && document.querySelector('#viewport canvas')", timeout=120000)
                 page.wait_for_function("STRATA.getMotionEvidence().appliedTick >= 1380 && STRATA.getMotionEvidence().renderCalls > 0", timeout=120000)
                 first = page.evaluate("STRATA.getMotionEvidence()")
+                warm = page.evaluate("STRATA.getProductEvidence()")
+                assert len([p for p in warm if p['visible']]) >= 3, warm
+                assert any(p['owner']=='inspection' for p in warm), warm
                 page.wait_for_function("(a) => { const b=STRATA.getMotionEvidence(); return b.appliedTick > a.appliedTick && Math.hypot(...b.tool.map((v,i)=>v-a.tool[i])) > 0.035 && Math.abs(b.fanAngle-a.fanAngle)>0.03; }", arg=first, timeout=120000)
                 moved = page.evaluate("STRATA.getMotionEvidence()")
                 dp = moved['appliedTick'] - first['appliedTick']
@@ -59,12 +62,19 @@ try:
                 assert approach['cameraTick'] == transfer['cameraTick'] and approach['camera'] == transfer['camera'], (approach,transfer)
                 assert approach['utilityTick'] == transfer['utilityTick'], (approach,transfer)
                 page.screenshot(path=str(EVIDENCE / f'{name}.png'), timeout=120000)
+                page.evaluate("STRATA.dispatch({type:'seek',tick:(48*10+23)*60})")
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === (48*10+23)*60", timeout=30000)
+                later = page.evaluate("STRATA.getProductEvidence()")
+                assert any(p['id']==10 and p['visible'] for p in later), later
+                assert len([p for p in later if p['visible']]) >= 3, later
+                page.evaluate("STRATA.dispatch({type:'seek',tick:30*60})")
+                page.wait_for_function("STRATA.getMotionEvidence().appliedTick === 1800", timeout=30000)
                 snapshot = page.evaluate("""() => ({state: STRATA.getSnapshot().state, tick: STRATA.getSnapshot().tick, owner: STRATA.getSnapshot().owner, width: document.querySelector('canvas').width, height: document.querySelector('canvas').height, overflow: document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight, diagnostics: document.querySelector('#diagnostics').textContent})""")
                 assert snapshot['state'] == 'paused' and snapshot['tick'] == 1800, snapshot
                 assert snapshot['width'] > 0 and snapshot['height'] > 0 and not snapshot['overflow'], snapshot
                 assert snapshot['diagnostics'] and int(snapshot['diagnostics'].split()[0]) > 0, snapshot
                 assert not errors and not external, (errors, external)
-                results.append({'profile': name, 'status': 'passed', 'motionStart': first, 'motionAfter': moved, 'approach': approach, 'transfer': transfer, **snapshot})
+                results.append({'profile': name, 'status': 'passed', 'warmProducts': warm, 'laterProducts': later, 'motionStart': first, 'motionAfter': moved, 'approach': approach, 'transfer': transfer, **snapshot})
             except Exception as exc:
                 results.append({'profile': name, 'status': 'failed', 'error': str(exc), 'pageErrors': errors, 'externalRequests': external})
                 raise

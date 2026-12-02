@@ -29,7 +29,7 @@
     "center": [
       -2.63,
       1.65,
-      0.0
+      0
     ],
     "stroke": 1.25,
     "toolClearance": 0.0006
@@ -47,7 +47,13 @@
     ],
     "rollerRadius": 0.055,
     "speedMps": 0.24,
-    "poolCapacity": 2
+    "poolCapacity": 6,
+    "outfeed": {
+      "endX": 12.2,
+      "speedMps": 0.065,
+      "transferSeconds": 1
+    },
+    "preRollCycles": 3
   },
   "provenance": "Original illustrative industrial cell; not Polydeck facility CAD or manufacturing specification."
 }

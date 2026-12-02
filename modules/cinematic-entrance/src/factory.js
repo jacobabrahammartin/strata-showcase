@@ -1,5 +1,5 @@
 import * as T from 'three';import {Builder,group,mesh,seq} from './geometry.js';
-import {HZ,BASE,SHOULDER,UPPER,FORE,MOLD,BELT,EXIT,GRIP_OFFSET,ROLLER_RADIUS,PRODUCT_CAPACITY,createProductPose,evaluateProduct} from './simulation.js';
+import {HZ,BASE,SHOULDER,UPPER,FORE,MOLD,BELT,EXIT,GRIP_OFFSET,ROLLER_RADIUS,PRODUCT_CAPACITY,OUTFEED_END,OUTFEED_SPEED,PLAYBACK,createProductPose,evaluateProduct} from './simulation.js';
 import {CELL} from './cell.generated.js';
 //#region Architectural environment
 export function createEnvironment(scene,b){
@@ -60,16 +60,16 @@ export function createRobot(scene,b){
 }
 //#endregion
 //#region Conveyor and product handling
-export function createConveyor(scene,b){const root=group(scene);const mid=(BELT[0]+EXIT)/2;const len=EXIT-BELT[0]+1.35;const z=BELT[2];[-.47,.47].forEach(d=>{b.box(root,'steel',mid,.75,z+d,len,.26,.10,.02);b.instances(root,b.g.box(.11,.7,.11,.012),'dark',seq(5,i=>[mid-len/2+.32+i*(len-.64)/4,.35,z+d]));});b.box(root,'dark',mid,.46,z,len,.12,.88);
+export function createConveyor(scene,b){const root=group(scene);const mid=(BELT[0]-.60+EXIT)/2;const len=EXIT-BELT[0]+.60;const z=BELT[2];[-.47,.47].forEach(d=>{b.box(root,'steel',mid,.75,z+d,len,.26,.10,.02);b.instances(root,b.g.box(.11,.7,.11,.012),'dark',seq(5,i=>[mid-len/2+.32+i*(len-.64)/4,.35,z+d]));});b.box(root,'dark',mid,.46,z,len,.12,.88);
  const n=47,start=mid-len/2+.08,spacing=(len-.16)/(n-1);const rollers=new T.InstancedMesh(b.g.cylinder(ROLLER_RADIUS,.88,28),b.m.get('chrome'),n);rollers.castShadow=true;rollers.receiveShadow=true;root.add(rollers);const markGeo=b.g.get('roller-index-mark',()=>new T.BoxGeometry(.008,.78,.003).translate(ROLLER_RADIUS,0,0));const marks=new T.InstancedMesh(markGeo,b.m.get('dark'),n);root.add(marks);const tmp=new T.Object3D();const tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2),spin=new T.Quaternion(),axis=new T.Vector3(0,1,0);b.instances(root,b.g.cylinder(.085,.10,24),'dark',seq(n,i=>[start+i*spacing,.84,z+.48,Math.PI/2,0,0]));
  b.box(root,'paint',mid,.62,z+.7,.8,.42,.4,.045);b.cyl(root,'steel',mid,.65,z+.96,.15,.35,'z');
- // Enclosed exit conceals recycled panel; no visible teleport at the cycle boundary.
- b.box(root,'dark',EXIT+.08,1.42,z,.93,1.18,1.15,.04);b.box(root,'white',EXIT-.43,1.87,z,.12,.23,1.19,.02);b.box(root,'black',EXIT-.40,1.15,z,.09,.39,1.05,.005);
+ // Open inspection portal: physical clearance for every transferred panel.
+ [-.55,.55].forEach(d=>b.box(root,'paint',EXIT,1.32,z+d,.38,1.15,.17,.025));b.box(root,'white',EXIT,1.90,z,.42,.20,1.27,.025);b.box(root,'green',EXIT,1.78,z,.13,.025,.82,.003);
  b.instances(root,b.g.cylinder(.045,.13,24),'steel',seq(n,i=>[start+i*spacing,.84,z-.48,Math.PI/2,0,0]));
  b.instances(root,b.g.box(.04,.05,.07,.004),'chrome',seq(65,i=>[mid-len/2+.12+i*(len-.24)/64,.72,z+.55]));
  b.box(root,'yellow',mid+1.2,1.33,z-.62,.07,1.1,.07,.01);b.box(root,'dark',mid+1.2,1.87,z-.42,.12,.10,.35,.015);b.box(root,'green',mid+1.2,1.87,z-.23,.06,.06,.02,.003);
  let lastRoller=NaN;return {apply(s){if(lastRoller===s.roller)return;lastRoller=s.roller;spin.setFromAxisAngle(axis,-s.roller);tmp.quaternion.copy(tilt).multiply(spin);for(let i=0;i<n;i++){tmp.position.set(start+i*spacing,BELT[1]-ROLLER_RADIUS-CELL.panel.thickness/2,z);tmp.updateMatrix();rollers.setMatrixAt(i,tmp.matrix);marks.setMatrixAt(i,tmp.matrix);}rollers.instanceMatrix.needsUpdate=true;marks.instanceMatrix.needsUpdate=true;},root};}
-export function createProducts(scene,b){const slots=seq(PRODUCT_CAPACITY,slot=>({pose:createProductPose(slot),panel:mesh(scene,b.g.panel(),b.m.get('red'))}));slots.forEach(({panel},i)=>panel.name=`manufactured-panel-slot-${i}`);return {apply(s){slots.forEach(({pose,panel})=>{evaluateProduct(s,pose);panel.position.set(pose.x,pose.y,pose.z);panel.rotation.set(0,0,pose.angle);panel.visible=pose.owner!=='exit';panel.userData.productId=pose.id;panel.userData.generation=pose.generation;});},panel:slots[0].panel};}
+export function createProducts(scene,b){const slots=seq(PRODUCT_CAPACITY,slot=>({pose:createProductPose(slot),panel:mesh(scene,b.g.panel(),b.m.get('red'))}));slots.forEach(({panel},i)=>panel.name=`manufactured-panel-slot-${i}`);return {getEvidence:()=>slots.map(({pose,panel})=>({id:pose.id,generation:pose.generation,owner:pose.owner,x:panel.position.x,visible:panel.visible})),apply(s){slots.forEach(({pose,panel})=>{evaluateProduct(s,pose);panel.position.set(pose.x,pose.y,pose.z);panel.rotation.set(0,0,pose.angle);panel.visible=pose.owner!=='exit';panel.userData.productId=pose.id;panel.userData.generation=pose.generation;});},panel:slots[0].panel};}
 //#endregion
 
 //#region Deterministic visible auxiliary equipment
@@ -83,5 +83,35 @@ export function createUtilityMotion(scene,b){
  });
  const apply=(_snapshot,utilityTick)=>fans.forEach((fan,i)=>{fan.rotation.z=utilityTick/HZ*(3.1+i*.3)+i*.4;});
  return {fan:fans[0],apply};
+}
+//#endregion
+
+//#region Continuous downstream inspection and accumulation line
+export function createInspectionConveyor(scene,b){
+ const root=group(scene),z=BELT[2],length=OUTFEED_END-EXIT+.42,mid=EXIT+length/2;
+ const height=BELT[1]-ROLLER_RADIUS-CELL.panel.thickness/2;
+ [-.47,.47].forEach(d=>{
+  b.box(root,'steel',mid,.75,z+d,length,.26,.10,.02);
+  b.instances(root,b.g.box(.11,.7,.11,.012),'dark',seq(6,i=>[EXIT+.22+i*(length-.44)/5,.35,z+d]));
+ });
+ b.box(root,'dark',mid,.46,z,length,.12,.88);
+ const n=Math.ceil(length/.12),spacing=length/n;
+ const rolls=new T.InstancedMesh(b.g.cylinder(ROLLER_RADIUS,.88,28),b.m.get('chrome'),n);
+ const stripe=new T.InstancedMesh(b.g.get('roller-index-mark',()=>new T.BoxGeometry(.008,.78,.003).translate(ROLLER_RADIUS,0,0)),b.m.get('dark'),n);
+ root.add(rolls,stripe);rolls.castShadow=rolls.receiveShadow=true;
+ const tmp=new T.Object3D(),tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2),spin=new T.Quaternion(),axis=new T.Vector3(0,1,0);
+ b.instances(root,b.g.cylinder(.085,.10,24),'dark',seq(n,i=>[EXIT+(i+.5)*spacing,.84,z+.48,Math.PI/2,0,0]));
+ b.instances(root,b.g.cylinder(.045,.13,24),'steel',seq(n,i=>[EXIT+(i+.5)*spacing,.84,z-.48,Math.PI/2,0,0]));
+ b.box(root,'paint',mid,.60,z+.72,.8,.4,.4,.04);b.cyl(root,'steel',mid,.64,z+.96,.15,.35,'z');
+ // Open-ended enclosed discharge tunnel. Pool recycling occurs inside this occluded zone.
+ const tunnel=OUTFEED_END+.04;
+ [-.57,.57].forEach(d=>b.box(root,'dark',tunnel,1.32,z+d,1.48,1.20,.18,.025));
+ b.box(root,'dark',tunnel,1.90,z,1.48,.20,1.32,.025);b.box(root,'black',tunnel+.68,1.40,z,.12,1.05,1.15,.01);
+ b.box(root,'white',tunnel-.71,1.81,z,.08,.18,1.31,.012);
+ // A small inspection sensor gantry, not a fictitious second manufacturing operation.
+ [-.58,.58].forEach(d=>b.box(root,'yellow',EXIT+1.35,1.25,z+d,.07,1.02,.07,.01));
+ b.box(root,'dark',EXIT+1.35,1.75,z,.12,.10,1.23,.015);b.box(root,'green',EXIT+1.35,1.68,z,.06,.025,.12,.003);
+ let last=NaN;
+ return {apply(s){const angle=s.tick/HZ/PLAYBACK.production*OUTFEED_SPEED/ROLLER_RADIUS;if(angle===last)return;last=angle;spin.setFromAxisAngle(axis,-angle);tmp.quaternion.copy(tilt).multiply(spin);for(let i=0;i<n;i++){tmp.position.set(EXIT+(i+.5)*spacing,height,z);tmp.updateMatrix();rolls.setMatrixAt(i,tmp.matrix);stripe.setMatrixAt(i,tmp.matrix);}rolls.instanceMatrix.needsUpdate=true;stripe.instanceMatrix.needsUpdate=true;},root};
 }
 //#endregion

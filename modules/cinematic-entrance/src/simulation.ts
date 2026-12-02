@@ -3,12 +3,12 @@ import { CELL } from "./cell.generated.js";
 //#region Contracts and engineering dimensions
 export type Vec3 = readonly [number,number,number];
 export type Stage = 'clamp'|'inject'|'cure'|'open'|'eject'|'approach'|'grip'|'transfer'|'release'|'return'|'transport';
-export type Ownership = 'mold'|'robot'|'conveyor'|'exit';
+export type Ownership = 'mold'|'robot'|'conveyor'|'inspection'|'exit';
 export type Lifecycle = 'ready'|'playing'|'paused'|'suspended'|'transitioning'|'entered'|'faulted'|'disposed';
 export type Command = {type:'play'|'pause'|'reset'|'enter'|'complete'|'suspend'|'resume'|'dispose'}|{type:'seek';tick:number};
 export const HZ=60, PERIOD=CELL.cycleSeconds, CYCLE_TICKS=HZ*PERIOD;
 // Begin the public cinematic during the extraction approach.
-export const INTRO_TICK=23*HZ;
+export const INTRO_TICK=(CELL.conveyor.preRollCycles*PERIOD+23)*HZ;
 // Independent time domains, all evaluated from the same host clock.
 export const PLAYBACK=Object.freeze({production:1.3,camera:.45,utility:1,press:1.25,robotTravel:1.12});
 export const BASE:Vec3=CELL.robot.base;
@@ -20,6 +20,11 @@ export const GRIP_OFFSET=CELL.robot.gripOffset;
 // Convert physical conveyor speed to authored production seconds.
 export const BELT_SPEED=CELL.conveyor.speedMps/PLAYBACK.production;
 export const PRODUCT_CAPACITY=CELL.conveyor.poolCapacity;
+export const OUTFEED_END=CELL.conveyor.outfeed.endX;
+export const OUTFEED_SPEED=CELL.conveyor.outfeed.speedMps;
+export const TRANSFER_SECONDS=CELL.conveyor.outfeed.transferSeconds;
+// Primary release occurs before the acceleration ramp; arrival is in the next uninterrupted belt interval.
+export const PRIMARY_ARRIVAL=36+.5+(EXIT-BELT[0])/BELT_SPEED;
 export interface Snapshot extends WristPose {tick:number;cycle:number;time:number;stage:Stage;owner:Ownership;platen:number;ejector:number;toolX:number;toolY:number;toolZ:number;toolAngle:number;jaw:number;panelX:number;panelY:number;panelZ:number;panelAngle:number;roller:number;productId:number;yaw:number;shoulder:number;elbow:number;reachError:number;}
 //#endregion
 //#region Pure numerical kernels
@@ -53,7 +58,7 @@ export function evaluate(tick:number,out:Snapshot):Snapshot {
  switch(out.owner){
  case 'mold':out.panelX=MOLD[0]+out.ejector;out.panelY=MOLD[1];out.panelZ=MOLD[2];out.panelAngle=-Math.PI/2;break;
  case 'robot':out.panelX=heldX;out.panelY=heldY;out.panelZ=out.toolZ;out.panelAngle=angle;break;
- case 'conveyor':case 'exit':out.panelX=BELT[0]+travel;out.panelY=BELT[1];out.panelZ=BELT[2];out.panelAngle=0;break;
+ case 'conveyor':case 'inspection':case 'exit':out.panelX=BELT[0]+travel;out.panelY=BELT[1];out.panelZ=BELT[2];out.panelAngle=0;break;
  }
  out.roller=beltDistance(absolute)/ROLLER_RADIUS;
  const x=out.toolX-BASE[0],z=out.toolZ-BASE[2],y=out.toolY-SHOULDER;const radial=Math.hypot(x,z);const distance=Math.hypot(radial,y);
@@ -76,11 +81,21 @@ export function beltDistance(absolute:number):number {
 export interface ProductPose {slot:number;generation:number;id:number;owner:Ownership;x:number;y:number;z:number;angle:number;}
 export const createProductPose=(slot:number):ProductPose=>({slot,generation:-1,id:-1,owner:'exit',x:EXIT,y:BELT[1],z:BELT[2],angle:0});
 export function evaluateProduct(s:Snapshot,out:ProductPose):ProductPose {
- const id=s.cycle-((s.cycle-out.slot+PRODUCT_CAPACITY)%PRODUCT_CAPACITY);
+ const id=s.cycle-(((s.cycle-out.slot)%PRODUCT_CAPACITY+PRODUCT_CAPACITY)%PRODUCT_CAPACITY);
  out.id=id;out.generation=Math.floor(id/PRODUCT_CAPACITY);
  switch(id===s.cycle){
  case true:out.owner=s.owner;out.x=s.panelX;out.y=s.panelY;out.z=s.panelZ;out.angle=s.panelAngle;break;
- case false:{const travel=beltDistance(s.tick/HZ)-beltDistance(id*PERIOD+36);out.owner=id>=0&&travel<EXIT-BELT[0]?'conveyor':'exit';out.x=BELT[0]+clamp(travel,0,EXIT-BELT[0]);out.y=BELT[1];out.z=BELT[2];out.angle=0;break;}
+ case false:{
+  const absolute=s.tick/HZ,travel=beltDistance(absolute)-beltDistance(id*PERIOD+36);
+  const age=(absolute-id*PERIOD-PRIMARY_ARRIVAL)/PLAYBACK.production;
+  // Match entry velocity, then transition to independent inspection-belt speed.
+  const u=clamp(age/TRANSFER_SECONDS);
+  const distance=CELL.conveyor.speedMps*TRANSFER_SECONDS*u+(OUTFEED_SPEED-CELL.conveyor.speedMps)*TRANSFER_SECONDS*rampIntegral(u)+OUTFEED_SPEED*Math.max(0,age-TRANSFER_SECONDS);
+  const lane=age>=0?'inspection':'conveyor';
+  out.owner=id<0||distance>=OUTFEED_END-EXIT?'exit':lane;
+  out.x=lane==='inspection'?EXIT+clamp(distance,0,OUTFEED_END-EXIT):BELT[0]+clamp(travel,0,EXIT-BELT[0]);
+  out.y=BELT[1];out.z=BELT[2];out.angle=0;break;
+ }
  }
  return out;
 }
