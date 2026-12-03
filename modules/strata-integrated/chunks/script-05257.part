@@ -1,0 +1,1000 @@
+    /** Exact barycentric point on the display triangle. Only the first route segment moves.
+     * X-ray tether policy: no visibility-dependent fades; clipping is geometric, not a ranking decision. */
+    // #region RC8-P4 indexed surface resolution
+    const partIndices = new WeakMap();
+    function indexedParts(parts) { const prior = partIndices.get(parts); if (prior)
+        return prior; const compiled = new Map(parts.map(p => [p.id, p])); partIndices.set(parts, compiled); return compiled; }
+    // #endregion
+    // #region P4.1 explicit replacement binding, cached by actual mesh identity
+    const replacementBindings = new WeakMap();
+    function replacement(feature, p, detail, section) { let m = replacementBindings.get(p.mesh); if (!m) {
+        m = new Map();
+        replacementBindings.set(p.mesh, m);
+    } const k = [p.id, feature.surface ?? 'representative', detail, section].join('|'); if (!m.has(k))
+        m.set(k, bindSurface(feature, [p], detail, section)); return m.get(k); }
+    // #endregion
+    function tether(features, parts, cam, size, w, h, inventory, detail = 'realism', section = false, insets = zeroInsets) {
+        const partIndex = indexedParts(parts);
+        return compileTethers(features, inventory, w, h, detail, section, insets).map(({ editorial: e, binding: b, elbow, routing }) => {
+            const candidate = b ? partIndex.get(b.componentId) : partFor(e.feature, parts), binding = candidate ? (candidate.mesh === b?.sourceMesh ? b : replacement(e.feature, candidate, detail, section)) : undefined, p = candidate;
+            const local = binding && p ? (p.dynamicSurface ? centroid(binding.mesh, binding.triangleIndex) : binding.localPoint) : undefined;
+            const q = p && local ? R.localPoint(p, ...local).map((x, k) => x + p.origin[k]) : undefined;
+            const available = q && q.every(Number.isFinite) && (!section || p?.parent === 'annotation' || q[2] <= 0), [x, y] = available ? project(q, cam, size, w, h) : elbow;
+            const route = routeAnchor([x, y], elbow, [e.endX, e.endY], routing), path = route.length === 3 ? `M${x.toFixed(2)} ${y.toFixed(2)} L${elbow[0]} ${elbow[1]} H${e.endX}` : `M${route.map(p => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join(" L")}`;
+            return { ...e, x, y, route, path, anchorId: (binding ?? b) ? `${(binding ?? b).componentId}:surface:${(binding ?? b).triangleIndex}` : `unbound:${e.feature.prefix}`, attachment: available ? 'visible' : 'unavailable', lineOpacity: available ? 1 : 0 };
+        });
+    }
+    StrataAnnotations.tether = tether;
+    // #endregion
+    const NS = 'http://www.w3.org/2000/svg';
+    const attr = (e, k, v) => { if (e.getAttribute(k) !== v)
+        e.setAttribute(k, v); };
+    const data = (e, k, v) => { if (e.dataset[k] !== v)
+        e.dataset[k] = v; };
+    // #region Persistent SVG publication
+    function setWrapped(el, c, label, font, baseline, rows, step) {
+        attr(el, 'x', String(c.endX));
+        attr(el, 'y', String(baseline));
+        attr(el, 'text-anchor', c.side === 1 ? 'end' : 'start');
+        attr(el, 'font-size', String(font));
+        el.style.fontSize = `${font}px`;
+        el.removeAttribute('textLength');
+        el.removeAttribute('lengthAdjust');
+        const lines = wrapLabel(label, font, c.labelWidth - 6, rows);
+        // Stable baseline grid; preserve native glyph proportions. The full text is accessible in the feature dialog.
+        el.replaceChildren(...lines.map((line, i) => { const t = document.createElementNS(NS, 'tspan'); t.setAttribute('x', String(c.endX)); t.setAttribute('y', String(baseline - (lines.length - 1 - i) * step)); t.textContent = line + (i + 1 < lines.length ? ' ' : ''); return t; }));
+    }
+    class Overlay {
+        root;
+        groups;
+        elements;
+        current = [];
+        retiring;
+        retirementAlpha = 1;
+        fixedPlan;
+        constructor(root) {
+            this.root = root;
+            root.removeAttribute('aria-hidden');
+            root.setAttribute('role', 'group');
+            root.setAttribute('aria-label', 'Interactive product feature annotations');
+            this.groups = Array.from({ length: 3 }, (_, i) => {
+                const g = document.createElementNS(NS, 'g');
+                g.innerHTML = '<path class="pr-leader-underlay"/><path class="pr-leader"/><circle class="pr-anchor" r="5"/><circle class="pr-terminal" r="2"/><text class="pr-callout-title"/><text class="pr-callout-detail"/><rect class="pr-callout-hit" fill="transparent"/><text class="pr-callout-index" aria-hidden="true"/>';
+                const clip = document.createElementNS(NS, 'clipPath'), mask = document.createElementNS(NS, 'rect'), ring = document.createElementNS(NS, 'circle');
+                clip.id = `${root.id}-reveal-${i}`;
+                clip.setAttribute('clipPathUnits', 'userSpaceOnUse');
+                clip.append(mask);
+                ring.setAttribute('class', 'pr-node-ring');
+                ring.setAttribute('r', '5');
+                ring.setAttribute('opacity', '0');
+                const trace = document.createElementNS(NS, 'path'), accent = document.createElementNS(NS, 'path');
+                trace.setAttribute('class', 'pr-leader-trace');
+                accent.setAttribute('class', 'pr-editorial-accent');
+                g.append(clip, ring, trace, accent);
+                g.querySelectorAll('.pr-callout-title,.pr-callout-detail,.pr-callout-index').forEach(el => el.setAttribute('clip-path', `url(#${clip.id})`));
+                g.setAttribute('tabindex', '-1');
+                g.setAttribute('role', 'button');
+                const activate = () => { const c = this.current.find((f, j) => StrataAnnotations.featureSlot(f.feature, j) === i); if (c && g.getAttribute('tabindex') === '0')
+                    root.dispatchEvent(new CustomEvent('strata-feature', { bubbles: true, detail: c.feature })); };
+                g.addEventListener('pointerdown', e => e.stopPropagation());
+                g.addEventListener('click', activate);
+                g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    activate();
+                } });
+                root.append(g);
+                return g;
+            });
+            this.elements = this.groups.map(g => Array.from(g.children));
+        }
+        emphasize(prefix) { this.groups.forEach((g, i) => { const c = this.current.find((f, j) => StrataAnnotations.featureSlot(f.feature, j) === i); data(g, 'narrated', prefix && c?.feature.prefix === prefix && c.attachment !== 'unavailable' ? 'yes' : 'no'); }); }
+        clear() { this.retiring = undefined; this.retirementAlpha = 1; if (!this.current.length && this.root.style.visibility === 'hidden')
+            return; this.current = []; this.root.style.visibility = 'hidden'; this.groups.forEach(g => { attr(g, 'tabindex', '-1'); attr(g, 'aria-hidden', 'true'); }); }
+        /** Retire editorial information without implying attachment to an unrelated transport mesh. */
+        beginRetirement(w, h) {
+            const calls = this.retiring?.calls ?? this.current.map(c => ({ ...c, attachment: 'unavailable', lineOpacity: 0 }));
+            this.retiring = { calls, alpha: this.retirementAlpha };
+            this.retire(0, w, h);
+        }
+        retire(progress, w, h) {
+            this.retiring ??= { calls: this.current.map(c => ({ ...c, attachment: 'unavailable', lineOpacity: 0 })), alpha: 1 };
+            const q = this.retiring.alpha * (1 - ramp(progress * 4));
+            this.retirementAlpha = q;
+            const e = { text: q, connection: 0 };
+            this.update(this.retiring.calls, w, h, 1, 'tethered', [e, e, e]);
+        }
+        present(features, inventory, w, h, _scope, envelopes = [], insets = zeroInsets) {
+            const prior = this.fixedPlan;
+            if (!prior || prior.features !== features || prior.inventory !== inventory || prior.w !== w || prior.h !== h || prior.top !== insets.top || prior.bottom !== insets.bottom || prior.left !== (insets.left ?? 0) || prior.right !== (insets.right ?? 0))
+                this.fixedPlan = { features, inventory, w, h, top: insets.top, bottom: insets.bottom, left: insets.left ?? 0, right: insets.right ?? 0, calls: guide(features, inventory, w, h, insets) };
+            this.update(this.fixedPlan.calls, w, h, 1, 'fixed', envelopes);
+            attr(this.root, 'aria-label', 'Fixed product feature guide. Reference markers do not track moving geometry.');
+        }
+        update(callouts, w, h, reveal = 1, mode = 'tracking', envelopes = []) {
+            data(this.root, 'mode', mode);
+            attr(this.root, 'aria-label', mode === 'fixed' ? 'Fixed product feature guide. Reference markers do not track moving geometry.' : 'Interactive product feature annotations');
+            this.current = callouts;
+            attr(this.root, 'viewBox', `0 0 ${w} ${h}`);
+            const visibility = callouts.length ? 'visible' : 'hidden';
+            if (this.root.style.visibility !== visibility)
+                this.root.style.visibility = visibility;
+            const progress = mode === 'tracking' ? Math.max(0, Math.min(1, reveal)) : 1;
+            this.groups.forEach((g, i) => {
+                const c = callouts.find((f, j) => StrataAnnotations.featureSlot(f.feature, j) === i), e = envelopes[i] ?? StrataAnnotations.steady, display = c ? '' : 'none';
+                if (g.style.display !== display)
+                    g.style.display = display;
+                const interactive = !!c && e.text > .15;
+                attr(g, 'tabindex', interactive ? '0' : '-1');
+                attr(g, 'aria-hidden', interactive ? 'false' : 'true');
+                if (!c)
+                    return;
+                const identity = c.feature.prefix + '|' + c.feature.title + '|' + c.feature.benefit;
+                const [underlay, path, anchor, terminal, title, detail, hit, marker, clip, ring, trace, accent] = this.elements[i];
+                const mask = clip.firstElementChild;
+                const layoutKey = [identity, c.endX, c.endY, c.labelWidth, c.fontSize, c.detailSize, c.bounds[1]].join('|');
+                if (g.dataset.layout !== layoutKey) {
+                    g.dataset.layout = layoutKey;
+                    attr(g, 'aria-label', `${c.feature.title}: ${c.feature.benefit}. Expand explanation.`);
+                    const compact = c.fontSize < 15, tight = c.endY - c.bounds[1] < 60, detailStep = c.detailSize + 2;
+                    setWrapped(detail, c, c.feature.benefit, c.detailSize, c.endY - 7, tight ? 1 : 2, detailStep);
+                    setWrapped(title, c, c.feature.title, c.fontSize, c.endY - (tight ? 28 : 12 + 2 * detailStep), tight ? 1 : 2, c.fontSize + 2);
+                    const markerY = c.bounds[1] + 6;
+                    attr(marker, 'x', String(c.endX));
+                    attr(marker, 'y', String(markerY));
+                    attr(marker, 'text-anchor', c.side === 1 ? 'end' : 'start');
+                    marker.textContent = String(i + 1).padStart(2, '0') + ' / FEATURE';
+                    attr(marker, 'visibility', tight ? 'hidden' : 'visible');
+                    attr(terminal, 'cx', String(c.endX));
+                    attr(terminal, 'cy', String(c.endY));
+                    const [x, y, x2, y2] = c.bounds;
+                    Object.entries({ x, y, width: x2 - x, height: Math.max(44, y2 - y) }).forEach(([k, v]) => attr(hit, k, String(v)));
+                }
+                data(g, 'anchor', c.anchorId);
+                data(g, 'attachment', c.attachment);
+                attr(g, 'opacity', String(Math.min(1, progress * 2)));
+                const textAlpha = String(Number(e.text.toFixed(4))), connectionAlpha = String(Number((c.lineOpacity * e.connection).toFixed(4)));
+                // Text-only revision does not disturb the tether or its terminal. Geometry unavailability never creates a false connection.
+                [title, detail, marker].forEach(el => attr(el, 'opacity', textAlpha));
+                const m = StrataSpatial.motion(e.text, e.connection), [x0, y0, x1, y1] = c.bounds, clipWidth = (x1 - x0 + 12) * m.mask;
+                Object.entries({ x: c.side === 1 ? x1 + 6 - clipWidth : x0 - 6, y: y0 - 10, width: clipWidth, height: y1 - y0 + 20 }).forEach(([k, v]) => attr(mask, k, String(Number(v.toFixed(2)))));
+                attr(ring, 'cx', c.x.toFixed(2));
+                attr(ring, 'cy', c.y.toFixed(2));
+                attr(ring, 'r', m.ring.toFixed(2));
+                attr(ring, 'opacity', String(Number((c.lineOpacity * 4 * e.connection * (1 - e.connection)).toFixed(4))));
+                // An expressive trace travels on top of the continuously attached full leader.
+                // It is decorative and never replaces the physical endpoint or layout.
+                const active = 4 * e.connection * (1 - e.connection) * c.lineOpacity;
+                attr(trace, 'd', c.path);
+                attr(trace, 'pathLength', '1');
+                attr(trace, 'stroke-dasharray', `${m.accent.toFixed(4)} 1`);
+                attr(trace, 'opacity', active.toFixed(4));
+                const accentX = c.side === 1 ? x1 : x0, accentLength = Math.min(26, y1 - y0) * m.accent;
+                attr(accent, 'd', `M${accentX} ${y0}v${accentLength.toFixed(2)}`);
+                attr(accent, 'opacity', (active * .8).toFixed(4));
+                attr(detail, 'opacity', (e.text * m.description).toFixed(4));
+                attr(terminal, 'opacity', String(Number(Math.max(e.text, e.connection).toFixed(4))));
+                [underlay, path].forEach(el => { attr(el, 'd', c.path); attr(el, 'pathLength', '1'); attr(el, 'stroke-dasharray', mode === 'fixed' ? 'none' : c.attachment === 'occluded' ? '.035 .025' : '1 1'); attr(el, 'stroke-dashoffset', mode === 'fixed' || c.attachment === 'occluded' ? '0' : String(1 - (mode === 'tethered' ? e.connection : progress))); attr(el, 'opacity', connectionAlpha); });
+                attr(anchor, 'opacity', connectionAlpha);
+                const a = anchor, pe = Number(connectionAlpha) > .15 ? 'all' : 'none';
+                if (a.style.pointerEvents !== pe)
+                    a.style.pointerEvents = pe;
+                attr(anchor, 'cx', c.x.toFixed(2));
+                attr(anchor, 'cy', c.y.toFixed(2));
+                const target = hit, pointer = interactive ? 'all' : 'none';
+                if (target.style.pointerEvents !== pointer)
+                    target.style.pointerEvents = pointer;
+            });
+        }
+    }
+    StrataAnnotations.Overlay = Overlay;
+    // #endregion
+})(StrataAnnotations || (StrataAnnotations = {}));
+
+"use strict";
+/** RC7.1: bounded fixed-step educational solids/liquid parcel dynamics. Millimetres, seconds.
+ * Rotated support proxies approximate irregular rock contact; liquids use bounded parcel interactions, not CFD. */
+var StrataLiving;
+(function (StrataLiving) {
+    var A = StrataAdvanced;
+    var E = StrataEco;
+    const dt = 1 / 120, stride = 4, seconds = 5, capacity = 84;
+    StrataLiving.duration = seconds;
+    const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+    /** A projected triangle-height field captures actual open areas and solid surfaces, including wire and frame components. */
+    class Boundary {
+        size;
+        n = 96;
+        height;
+        x0;
+        z0;
+        dx;
+        dz;
+        top;
+        constructor(parts, size) {
+            this.size = size;
+            const v = parts.flatMap(p => { const a = p.mesh.vertices; return Array.from({ length: a.length / 3 }, (_, i) => [a[i * 3] + p.origin[0], a[i * 3 + 1] + p.origin[1], a[i * 3 + 2] + p.origin[2]]); });
+            this.x0 = Math.min(...v.map(p => p[0]));
+            this.z0 = Math.min(...v.map(p => p[2]));
+            this.dx = Math.max(1, (Math.max(...v.map(p => p[0])) - this.x0) / (this.n - 1));
+            this.dz = Math.max(1, (Math.max(...v.map(p => p[2])) - this.z0) / (this.n - 1));
+            this.top = Math.max(...v.map(p => p[1]));
+            this.height = new Float32Array(this.n * this.n).fill(-Infinity);
+            for (const p of parts) {
+                const { vertices, indices } = p.mesh;
+                const pt = (i) => [vertices[i * 3] + p.origin[0], vertices[i * 3 + 1] + p.origin[1], vertices[i * 3 + 2] + p.origin[2]];
+                for (let k = 0; k < indices.length; k += 3) {
+                    const a = pt(indices[k]), b = pt(indices[k + 1]), c = pt(indices[k + 2]), det = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+                    if (Math.abs(det) < 1e-9)
+                        continue;
+                    const ix0 = clamp(Math.floor((Math.min(a[0], b[0], c[0]) - this.x0) / this.dx), 0, this.n - 1), ix1 = clamp(Math.ceil((Math.max(a[0], b[0], c[0]) - this.x0) / this.dx), 0, this.n - 1), iz0 = clamp(Math.floor((Math.min(a[2], b[2], c[2]) - this.z0) / this.dz), 0, this.n - 1), iz1 = clamp(Math.ceil((Math.max(a[2], b[2], c[2]) - this.z0) / this.dz), 0, this.n - 1);
+                    for (let z = iz0; z <= iz1; z++)
+                        for (let x = ix0; x <= ix1; x++) {
+                            const px = this.x0 + x * this.dx, pz = this.z0 + z * this.dz, u = ((b[2] - c[2]) * (px - c[0]) + (c[0] - b[0]) * (pz - c[2])) / det, w = ((c[2] - a[2]) * (px - c[0]) + (a[0] - c[0]) * (pz - c[2])) / det;
+                            if (u >= -1e-6 && w >= -1e-6 && u + w <= 1 + 1e-6) {
+                                const i = z * this.n + x;
+                                this.height[i] = Math.max(this.height[i], u * a[1] + w * b[1] + (1 - u - w) * c[1]);
+                            }
+                        }
+                }
+            }
+        }
+        at(x, z, r) { let best = -Infinity; for (const [u, v] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [.707, .707], [-.707, .707], [.707, -.707], [-.707, -.707]]) {
+            const i = Math.round((x + r * u - this.x0) / this.dx), j = Math.round((z + r * v - this.z0) / this.dz);
+            if (i >= 0 && j >= 0 && i < this.n && j < this.n)
+                best = Math.max(best, this.height[j * this.n + i]);
+        } return best; }
+    }
+    StrataLiving.Boundary = Boundary;
+    const rocks = [];
+    function rockMesh(seed) { const k = seed % 8, old = rocks[k]; if (old)
+        return old; const phi = (1 + Math.sqrt(5)) / 2, raw = [-1, phi, 0, 1, phi, 0, -1, -phi, 0, 1, -phi, 0, 0, -1, phi, 0, 1, phi, 0, -1, -phi, 0, 1, -phi, phi, 0, -1, phi, 0, 1, -phi, 0, -1, -phi, 0, 1], v = []; for (let i = 0; i < raw.length; i += 3) {
+        const d = Math.hypot(raw[i], raw[i + 1], raw[i + 2]), f = .78 + .22 * (.5 + .5 * Math.sin(i * 2.37 + k * 7.13));
+        v.push(raw[i] / d * f, raw[i + 1] / d * f * (.82 + .02 * k), raw[i + 2] / d * f);
+    } const indices = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]; return rocks[k] = { vertices: v, indices }; }
+    StrataLiving.rockMesh = rockMesh;
+    /** Representative support rails; rendered and included in the operational boundary, never in the canonical product. */
+    function operationalAssembly(id, a) {
+        const spec = E.panelTeachingSpec(id);
+        if (!spec)
+            return a;
+        const w = spec.width, d = spec.depth, h = spec.thickness, parts = [...a.parts];
+        const add = (key, x, y, z, W, H, D) => parts.push({ id: 'operation-' + key, name: key, mesh: A.box(W, H, D), origin: [x, y, z], offset: [0, 0, 0], color: [.42, .46, .48], metal: .8, rough: .45, parent: 'operational support' });
+        for (const sign of [-1, 1]) {
+            add('side-guide' + sign, sign * (w / 2 + 7), -8, 0, 12, h + 28, d + 24);
+            add('under-rail' + sign, sign * w * .43, -26, 0, 15, 18, d + 20);
+            for (const end of [-1, 1])
+                add('context-leg' + sign + '-' + end, sign * w * .43, -a.size * .41, end * d * .36, 14, a.size * .36, 14);
+        }
+        add('context-undersize-tray', 0, -a.size * .43, 0, w * .88, Math.max(3, a.size * .014), d * .85);
+        for (const sign of [-1, 1])
+            add('context-tray-rim' + sign, sign * w * .44, -a.size * .43, 0, Math.max(3, a.size * .012), a.size * .035, d * .85);
+        return { ...a, parts };
+    }
+    StrataLiving.operationalAssembly = operationalAssembly;
+    function modeFor(id) { const p = E.product(id); return p.category === 'trommels' ? 'rotary' : p.category === 'media' ? (id === 'rub-xtreme' || id.startsWith('arma') ? 'impact' : id === 'metal-pro' || id === 'poly-dmax' || id === 'poly-eop' ? 'wet' : 'dry') : p.category === 'protection' ? 'impact' : id === 'acc-diverter' ? 'divert' : 'support'; }
+    StrataLiving.modeFor = modeFor;
+    /** Pair contact impulse, position correction, tangential damping. Returns whether contact occurred. */
+    function contact(a, b) { const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z, d = Math.hypot(x, y, z), r = a.r + b.r; if (d >= r || d < 1e-8)
+        return false; const nx = x / d, ny = y / d, nz = z / d, ia = 1 / a.mass, ib = 1 / b.mass, sum = ia + ib, p = (r - d) * .78 / sum; a.x -= nx * p * ia; a.y -= ny * p * ia; a.z -= nz * p * ia; b.x += nx * p * ib; b.y += ny * p * ib; b.z += nz * p * ib; const vx = b.vx - a.vx, vy = b.vy - a.vy, vz = b.vz - a.vz, vn = vx * nx + vy * ny + vz * nz; if (vn < 0) {
+        const j = -(1 + .22) * vn / sum, tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz, fr = Math.min(.22 * j, Math.hypot(tx, ty, tz) / sum), tl = Math.hypot(tx, ty, tz) || 1;
+        const ix = j * nx - fr * tx / tl, iy = j * ny - fr * ty / tl, iz = j * nz - fr * tz / tl;
+        a.vx -= ix * ia;
+        a.vy -= iy * ia;
+        a.vz -= iz * ia;
+        b.vx += ix * ib;
+        b.vy += iy * ib;
+        b.vz += iz * ib;
+    } a.contact++; b.contact++; return true; }
+    StrataLiving.contact = contact;
+    /** Directional support of the actual seeded visual rock. A center-line support test is
+     * an approximate separating-axis test, not a complete convex collision solver. */
+    function support(p, nx, ny, nz) {
+        const v = rockMesh(p.seed).vertices, cs = Math.cos(p.spin), sn = Math.sin(p.spin), x = nx * cs + ny * sn, y = -nx * sn + ny * cs;
+        let max = 0;
+        for (let i = 0; i < v.length; i += 3)
+            max = Math.max(max, v[i] * x + v[i + 1] * y + v[i + 2] * nz);
+        return max * p.r;
+    }
+    StrataLiving.support = support;
+    function rockContact(a, b) {
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = Math.hypot(dx, dy, dz);
+        if (d < 1e-8 || d >= a.r + b.r)
+            return false;
+        const nx = dx / d, ny = dy / d, nz = dz / d, ar = support(a, nx, ny, nz), br = support(b, -nx, -ny, -nz);
+        if (d >= ar + br)
+            return false;
+        const ia = 1 / a.mass, ib = 1 / b.mass, sum = ia + ib, depth = (ar + br - d) * .78 / sum;
+        a.x -= nx * depth * ia;
+        a.y -= ny * depth * ia;
+        a.z -= nz * depth * ia;
+        b.x += nx * depth * ib;
+        b.y += ny * depth * ib;
+        b.z += nz * depth * ib;
+        const vx = b.vx - a.vx, vy = b.vy - a.vy, vz = b.vz - a.vz, vn = vx * nx + vy * ny + vz * nz;
+        if (vn < 0) {
+            const impulse = -(1 + .22) * vn / sum, tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz, tl = Math.hypot(tx, ty, tz) || 1, fr = Math.min(.22 * impulse, tl / sum);
+            const fx = impulse * nx - fr * tx / tl, fy = impulse * ny - fr * ty / tl, fz = impulse * nz - fr * tz / tl;
+            a.vx -= fx * ia;
+            a.vy -= fy * ia;
+            a.vz -= fz * ia;
+            b.vx += fx * ib;
+            b.vy += fy * ib;
+            b.vz += fz * ib;
+            // Bounded angular increment about the visual Z axis due to tangential contact.
+            const turn = (nx * ty - ny * tx) / tl * fr;
+            a.spin -= Math.max(-.18, Math.min(.18, turn * ia / Math.max(1, ar) * .025));
+            b.spin -= Math.max(-.18, Math.min(.18, turn * ib / Math.max(1, br) * .025));
+        }
+        a.contact++;
+        b.contact++;
+        return true;
+    }
+    StrataLiving.rockContact = rockContact;
+    function isLiquid(p) { return p.medium === 'water' || p.medium === 'slurry'; }
+    StrataLiving.isLiquid = isLiquid;
+    /** Equal/opposite parcel impulses. Bounded pressure proxy, not incompressible SPH. */
+    function liquidContact(a, b) {
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = Math.hypot(dx, dy, dz), range = 2.8 * (a.r + b.r);
+        if (d < 1e-8 || d >= range)
+            return false;
+        const ia = 1 / a.mass, ib = 1 / b.mass, reduced = 1 / (ia + ib), w = 1 - d / range, pressure = w * w * range * 4;
+        for (const [k, n] of [['vx', dx / d], ['vy', dy / d], ['vz', dz / d]]) {
+            const j = reduced * (.035 * w * (b[k] - a[k]) - pressure * n);
+            a[k] += j * ia;
+            b[k] -= j * ib;
+        }
+        return true;
+    }
+    StrataLiving.liquidContact = liquidContact;
+    /** Reconstruct local connected liquid patches only between adjacent parcels on the same
+     * side of a boundary. This is a visual surface estimate, not a volume-conserving CFD mesh. */
+    function liquidPatches(particles, size) {
+        const liquids = particles.filter(p => p.active && p.state < 2 && isLiquid(p)), out = [], seen = new Set();
+        for (let i = 0; i < liquids.length; i++) {
+            const a = liquids[i], near = [];
+            for (let j = 0; j < liquids.length; j++) {
+                if (i === j)
+                    continue;
+                const b = liquids[j];
+                if (a.state !== b.state || Math.abs(a.y - b.y) > size * .035)
+                    continue;
+                const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+                if (d < size * .085)
+                    near.push({ i: j, d });
+            }
+            near.sort((a, b) => a.d - b.d || a.i - b.i);
+            if (near.length < 2)
+                continue;
+            const b = liquids[near[0].i], c = liquids[near[1].i];
+            if (Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z) > size * .085)
+                continue;
+            const key = [i, near[0].i, near[1].i].sort((a, b) => a - b).join('/');
+            if (seen.has(key))
+                continue;
+            seen.add(key);
+            out.push([a, b, c].map(p => [p.x, p.y + p.r * .35, p.z]));
+        }
+        return out;
+    }
+    StrataLiving.liquidPatches = liquidPatches;
+    /** Presentation-only drainage. Stable seed and medium are preserved across interruption. */
+    function drain(particles, q, size) { const t = clamp(q, 0, 1); if (t >= 1)
+        return []; return particles.filter(p => p.active && p.state < 2).map(p => ({ ...p, y: p.y - size * .28 * t * t, r: p.r * (1 - t), spin: p.spin + t * .4 })); }
+    StrataLiving.drain = drain;
+    class Scene {
+        id;
+        assembly;
+        mode;
+        samples = [];
+        totalMass;
+        totalDissolved;
+        boundary;
+        particles = [];
+        rng = 42;
+        contacts = 0;
+        spec;
+        holes;
+        config;
+        radialRings;
+        constructor(id, assembly) {
+            this.id = id;
+            this.assembly = assembly;
+            this.mode = modeFor(id);
+            this.config = E.defaults(id);
+            this.spec = E.panelTeachingSpec(id);
+            this.holes = this.spec ? A.holes(this.spec) : [];
+            if (this.mode !== 'rotary')
+                this.boundary = new Boundary(assembly.parts.filter(p => !p.id.startsWith('operation-context-')), assembly.size);
+            this.radialRings = this.mode === 'rotary' ? E.drumStudy(this.config, 42, 1).rings : [];
+            const wet = this.mode === 'wet' || this.mode === 'rotary', size = assembly.size;
+            for (let i = 0; i < capacity; i++) {
+                const liquid = wet && i % 3 === 0, medium = liquid ? (i % 2 ? 'water' : 'slurry') : id.startsWith('rub') ? 'coal' : this.mode === 'impact' || this.mode === 'rotary' ? 'ore' : 'aggregate';
+                const r = liquid ? size * .006 : size * (.009 + this.random() * .019) * (this.mode === 'impact' ? 1.45 : 1), mass = r * r * r * (liquid ? .45 : 1);
+                const b = this.boundary;
+                const x = this.mode === 'rotary' ? (this.random() - .5) * this.config.diameter * .58 : b.x0 + b.dx * (15 + this.random() * 65);
+                const z = this.mode === 'rotary' ? -this.config.length * .42 + this.random() * this.config.length * .2 : b.z0 + b.dz * (10 + this.random() * 33);
+                const y = this.mode === 'rotary' ? -this.config.diameter * .12 + this.random() * this.config.diameter * .32 : b.top + size * (.10 + this.random() * .26);
+                this.particles.push({ x, y, z, r, mass, state: 0, vx: (this.random() - .5) * size * .12, vy: 0, vz: size * (.10 + this.random() * .14), medium, seed: i, active: false, dissolved: liquid ? mass * .018 : 0, contact: 0, spin: 0 });
+            }
+            this.totalMass = this.particles.reduce((s, p) => s + p.mass, 0);
+            this.totalDissolved = this.particles.reduce((s, p) => s + p.dissolved, 0);
+            this.save(0);
+            for (let i = 1; i <= seconds / dt; i++) {
+                this.step(i);
+                if (i % stride === 0)
+                    this.save(i * dt);
+            }
+        }
+        random() { this.rng = (Math.imul(this.rng, 1664525) + 1013904223) >>> 0; return this.rng / 4294967296; }
+        step(i) {
+            const t = i * dt, size = this.assembly.size, omega = .74, vib = this.vibration(t), prev = this.vibration(t - dt);
+            for (const p of this.particles) {
+                if (!p.active && t >= p.seed * .044)
+                    p.active = true;
+                if (!p.active || p.state >= 2)
+                    continue;
+                const liquid = p.medium === 'water' || p.medium === 'slurry', oldY = p.y;
+                p.vy -= size * 3.8 * dt;
+                p.vz += size * .18 * dt;
+                if (liquid) {
+                    p.vx *= .99;
+                    p.vy *= .997;
+                }
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.z += p.vz * dt;
+                p.spin += (Math.abs(p.vx) + Math.abs(p.vz)) * dt / Math.max(1, p.r) * .35;
+                if (this.mode === 'rotary') {
+                    const config = this.config, r = this.assembly.radial.apothem, angle = t * omega, theta = Math.atan2(p.y, p.x) - angle, face = Math.round(theta / (2 * Math.PI / config.count)), a = face * 2 * Math.PI / config.count + angle, nx = Math.cos(a), ny = Math.sin(a), d = p.x * nx + p.y * ny;
+                    if (p.state === 0 && d + p.r > r) {
+                        const tangent = -p.x * ny + p.y * nx, seg = config.length / config.bays, localZ = p.z - (Math.floor((p.z + config.length / 2) / seg) - (config.bays - 1) / 2) * seg;
+                        const pass = this.radialRings.some(poly => poly.every((u, k) => { const v = poly[(k + 1) % poly.length]; return ((v[0] - u[0]) * (localZ - u[1]) - (v[1] - u[1]) * (-tangent - u[0])) / Math.hypot(v[0] - u[0], v[1] - u[1]) >= p.r; }));
+                        if (pass && p.y < 0) {
+                            p.state = 1;
+                        }
+                        else {
+                            const pen = d + p.r - r;
+                            p.x -= nx * pen;
+                            p.y -= ny * pen;
+                            const v = p.vx * nx + p.vy * ny;
+                            if (v > 0) {
+                                p.vx -= 1.3 * v * nx;
+                                p.vy -= 1.3 * v * ny;
+                            }
+                            p.vx += -ny * r * omega * .12;
+                            p.vy += nx * r * omega * .12;
+                            this.contacts++;
+                            p.contact++;
+                        }
+                    }
+                    if (p.z > config.length * .52) {
+                        p.state = 3;
+                    }
+                    else if (p.state === 1 && p.y < -size * .65) {
+                        p.state = 2;
+                    }
+                }
+                else {
+                    const b = this.boundary, surface = b.at(p.x, p.z, p.r) + vib, previous = b.at(p.x, p.z, p.r) + prev;
+                    const clear = this.spec && A.passes(this.spec, p.x, p.z, p.r, this.holes);
+                    const within = !!this.spec && Math.abs(p.x) < this.spec.width / 2 && Math.abs(p.z) < this.spec.depth / 2;
+                    const top = clear ? -Infinity : within ? this.spec.thickness + vib : surface;
+                    const prior = within ? this.spec.thickness + prev : previous;
+                    if (p.state === 0 && oldY - p.r >= prior - size * .04 && p.y - p.r < top && Number.isFinite(top)) {
+                        p.y = top + p.r;
+                        p.vy = Math.max(0, -p.vy * (liquid ? .04 : .25)) + (vib - prev) / dt;
+                        p.vx *= liquid ? .96 : .82;
+                        p.vz *= liquid ? .99 : .92;
+                        this.contacts++;
+                        p.contact++;
+                        if (this.mode === 'divert')
+                            p.vx += size * .2;
+                    }
+                    if (p.state === 0 && p.y < b.top - p.r - size * .045 && ((within && clear) || (!this.spec && Number.isFinite(surface) === false && p.x >= b.x0 && p.x <= b.x0 + b.dx * (b.n - 1) && p.z >= b.z0 && p.z <= b.z0 + b.dz * (b.n - 1))))
+                        p.state = 1;
+                    if (p.z > b.z0 + b.dz * (b.n - 1) + p.r || p.x < b.x0 - size * .18 || p.x > b.x0 + b.dx * (b.n - 1) + size * .18)
+                        p.state = p.state === 1 ? 2 : 3;
+                    else if (p.y < b.top - size * .44)
+                        p.state = p.state === 1 ? 2 : 3;
+                }
+            }
+            // Bounded broadphase; each cell is larger than the largest particle diameter.
+            const cells = new Map(), cell = size * .09;
+            for (const p of this.particles) {
+                if (!p.active || p.state >= 2)
+                    continue;
+                const x = Math.floor(p.x / cell), y = Math.floor(p.y / cell), z = Math.floor(p.z / cell), liquid = p.medium === 'water' || p.medium === 'slurry';
+                for (let a = -1; a <= 1; a++)
+                    for (let b = -1; b <= 1; b++)
+                        for (let c = -1; c <= 1; c++)
+                            for (const q of cells.get(`${x + a}/${y + b}/${z + c}`) ?? []) {
+                                const ql = q.medium === 'water' || q.medium === 'slurry';
+                                if (liquid || ql) {
+                                    if (liquid === ql) {
+                                        liquidContact(p, q);
+                                        continue;
+                                    }
+                                    const d = Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+                                    if (d < (p.r + q.r) * 2) {
+                                        const f = .07 * (1 - d / ((p.r + q.r) * 2)), reduced = p.mass * q.mass / (p.mass + q.mass);
+                                        for (const k of ['vx', 'vy', 'vz']) {
+                                            const impulse = (q[k] - p[k]) * f * reduced;
+                                            p[k] += impulse / p.mass;
+                                            q[k] -= impulse / q.mass;
+                                        }
+                                    }
+                                }
+                                else if (rockContact(p, q))
+                                    this.contacts++;
+                            }
+                const key = `${x}/${y}/${z}`, arr = cells.get(key);
+                if (arr)
+                    arr.push(p);
+                else
+                    cells.set(key, [p]);
+            }
+        }
+        vibration(t) { return this.mode === 'rotary' || this.mode === 'impact' || this.mode === 'divert' ? 0 : this.assembly.size * .005 * Math.sin(t * 2 * Math.PI * 9); }
+        save(t) { this.samples.push({ particles: this.particles.map(p => ({ ...p })), angle: this.mode === 'rotary' ? t * .74 : 0, vibration: this.vibration(t), contacts: this.contacts, passed: this.particles.filter(p => p.state === 1 || p.state === 2).length, discharged: this.particles.filter(p => p.state === 3).length, mass: this.totalMass, dissolved: this.totalDissolved }); }
+        sample(q) { return this.samples[Math.round(clamp(q, 0, 1) * (this.samples.length - 1))]; }
+        /** Stage transform: rotate drum in world space while particles remain under world gravity. */
+        visual;
+        source;
+        parts(source, sample) { if (this.source !== source) {
+            this.source = source;
+            this.visual = source.map(p => ({ ...p, origin: [...p.origin], offset: [0, 0, 0], presentation: { pivot: [0, 0, 0], scale: [1, 1, 1], angle: 0 } }));
+        } const cs = Math.cos(sample.angle), sn = Math.sin(sample.angle); for (let i = 0; i < source.length; i++) {
+            const p = source[i], v = this.visual[i];
+            v.origin[0] = p.origin[0] * cs - p.origin[1] * sn;
+            v.origin[1] = p.origin[0] * sn + p.origin[1] * cs + sample.vibration;
+            v.origin[2] = p.origin[2];
+            v.presentation.angle = sample.angle;
+        } return this.visual; }
+    }
+    StrataLiving.Scene = Scene;
+})(StrataLiving || (StrataLiving = {}));
+
+"use strict";
+/** RC7.1 customer lifecycle. Representative facilities, no claims of factory layout or proprietary tooling. */
+var StrataLifecycle;
+(function (StrataLifecycle) {
+    var A = StrataAdvanced;
+    var E = StrataEco;
+    StrataLifecycle.distribution = 'https://polydeck.com/delivering-shorter-lead-times-through-our-distribution-center-network/';
+    StrataLifecycle.cases = {
+        'poly-dmax': { title: 'Customer story · Bell Creek Gold Mine', copy: 'Fibrous residue obstructed the trash screens. Polydeck reports a custom POLYDEX solution with slotted and VR apertures improved drainage.', result: 'Reported: +32% throughput · >2.5× drain rate. Site-specific; not a result of this model.', url: 'https://polydeck.com/portfolio-item/screen-blinding-trash-circuit-gold-mining/' },
+        'rub-dmax': { title: 'Customer story · Coeur Wharf', copy: 'Flexible RUBBERDEX DMAX and MAXI panels were zoned for wear and throughput and supported by custom PIPETOP stringers.', result: 'Published retrofit case · freezing, plugging and blinding.', url: 'https://polydeck.com/portfolio-item/screen-blinding-plugging-freezing-conditions-coeur-wharf/' },
+        'rub-xtreme': { title: 'Customer story · Montana Resources', copy: 'Polydeck reports a conversion from bolt-down rubber media to modular XTREME panels on PIPETOP stringers.', result: 'Published case · reducing undersized feed; not an outcome predicted by this model.', url: 'https://polydeck.com/portfolio-item/reducing-undersized-material-montana-resources/' },
+        'poly-eop': { title: 'Customer story · Stoneway Sumner', copy: 'The reported solution combines POLYDEX VR apertures on the wash screen, RUBBERDEX on the dry screen and equipment adjustments.', result: 'Published case · wet plugging and blinding; not an EOP-specific result.', url: 'https://polydeck.com/portfolio-item/plugging-blinding-stoneway-sumner/' }
+    };
+    function isService(id) { return /^(acc-(puller|kit|tool|clip|pin|snap|rail|prostrip)|stringer-)/.test(id); }
+    StrataLifecycle.isService = isService;
+    const part = (id, w, h, d, origin, color = [.35, .39, .42]) => ({ id: 'env-' + id, name: id, mesh: A.box(w, h, d), origin, offset: [0, 0, 0], color, metal: .55, rough: .7, parent: 'environment' });
+    StrataLifecycle.recycling = 'https://polydeck.com/polydecks-first-100-recycled-modular-synthetic-screen-media/';
+    /** A representative recovery story. Morphing is illustrative; the factory, chemistry and
+     * specific recovery eligibility are not represented as verified. */
+    class Reclamation {
+        size;
+        toCrumb;
+        toPanel;
+        constructor(size, parts) {
+            this.size = size;
+            const crumbs = Array.from({ length: 24 }, (_, i) => { const r = size * (.025 + (i % 5) * .004), mesh = StrataLiving.rockMesh(i); return { id: 'reclaim-' + i, name: 'Representative regrind', mesh, origin: [((i % 6) - 2.5) * size * .085, -size * .07 + Math.floor(i / 12) * size * .055, (Math.floor(i / 6) % 2 - .5) * size * .15], offset: [0, 0, 0], color: [.26, .32, .34], metal: 0, rough: .85, parent: 'recovery', presentation: { pivot: [0, 0, 0], scale: [r, r, r], angle: i * .63 } }; });
+            const base = StrataSurfaceTransition.capture(parts, size), stock = StrataSurfaceTransition.capture(crumbs, size);
+            this.toCrumb = StrataSurfaceTransition.compile(base, stock);
+            this.toPanel = StrataSurfaceTransition.compile(stock, base);
+        }
+        pose(t) { const q = Math.max(0, Math.min(1, t)), b = q < .5 ? this.toCrumb : this.toPanel; StrataSurfaceTransition.evaluate(b, q < .5 ? Math.min(1, q / .38) : Math.max(0, (q - .60) / .40)); for (const p of b.parts)
+            p.presentation = { pivot: [0, 0, 0], scale: [this.size, this.size, this.size], angle: 0 }; return b.parts; }
+    }
+    StrataLifecycle.Reclamation = Reclamation;
+    class Scene {
+        id;
+        a;
+        parts;
+        label;
+        kind;
+        base;
+        moved = [];
+        recovery;
+        scenery = [];
+        constructor(id, a) {
+            this.id = id;
+            this.a = a;
+            const p = E.product(id), s = a.size;
+            this.kind = isService(id) ? 'service' : p.category === 'frames' || p.category === 'trommels' ? 'installation' : 'inventory';
+            this.label = this.kind === 'service' ? 'Service and modular replacement' : this.kind === 'installation' ? 'Installation and system integration' : 'Strategic inventory and distribution';
+            this.base = a.parts.map(p => ({ ...p, origin: [...p.origin], offset: [0, 0, 0] }));
+            const out = [...this.base];
+            if (this.kind === 'inventory') {
+                // A representative inventory rack behind the hero, using exact shared component meshes.
+                const x = s * .46, z = -s * .60;
+                for (const i of [-1, 1])
+                    out.push(part('rack-upright' + i, s * .025, s * .65, s * .035, [x + i * s * .36, -s * .24, z]));
+                for (const j of [0, 1, 2]) {
+                    const y = -s * .24 + j * s * .29;
+                    out.push(part('rack-shelf' + j, s * .76, s * .018, s * .42, [x, y, z]));
+                    for (const [k, b] of this.base.entries()) {
+                        if (k > 6)
+                            break;
+                        for (const n of [0, 1]) {
+                            const o = [x + (n - .5) * s * .31 + b.origin[0] * .25, y + s * .025 + b.origin[1] * .25, z + b.origin[2] * .25];
+                            out.push({ ...b, id: `env-stock-${j}-${n}-${b.id}`, origin: o, presentation: { pivot: [0, 0, 0], scale: [.25, .25, .25], angle: 0 } });
+                        }
+                    }
+                }
+                out.push(part('pallet', s * .78, s * .04, s * .60, [0, -s * .22, 0], [.50, .37, .21]));
+            }
+            else if (this.kind === 'service') {
+                out.push(part('workbench', s * .92, s * .045, s * .65, [0, -s * .25, 0]));
+                for (const x of [-1, 1])
+                    out.push(part('bench-leg' + x, s * .04, s * .32, s * .04, [x * s * .38, -s * .57, 0]));
+                const movable = this.base.filter(b => /ferrule|pin|wedge|insert|attachment|socket|shaft|hook/.test(b.id));
+                for (const b of movable.slice(0, 3))
+                    this.moved.push({ part: b, home: [...b.origin] });
+            }
+            else {
+                const w = s * .65, d = s * .75;
+                for (const x of [-1, 1]) {
+                    out.push(part('support' + x, s * .035, s * .25, d, [x * w / 2, -s * .47, 0]));
+                    for (const z of [-1, 1])
+                        out.push(part('pedestal' + x + '-' + z, s * .09, s * .15, s * .09, [x * w / 2, -s * .60, z * d * .35]));
+                }
+            }
+            this.parts = out;
+            this.scenery = out.filter(p => !this.base.includes(p));
+        }
+        pose(t) { if (this.id === 'poly-maxi' && t > .58) {
+            if (!this.recovery)
+                this.recovery = new Reclamation(this.a.size, this.base);
+            return [...this.scenery, ...this.recovery.pose((t - .58) / .42)];
+        } const q = Math.sin(Math.PI * Math.max(0, Math.min(1, t))) ** 2; for (const { part, home } of this.moved) {
+            part.origin[0] = home[0] + this.a.size * .12 * q;
+            part.origin[1] = home[1] + this.a.size * .19 * q;
+            part.origin[2] = home[2];
+        } return this.parts; }
+    }
+    StrataLifecycle.Scene = Scene;
+})(StrataLifecycle || (StrataLifecycle = {}));
+
+"use strict";
+/** P4.1 semantic program: shared lifecycle boundaries and product-derived copy. */
+var StrataSemantic;
+(function (StrataSemantic) {
+    var S = StrataStory;
+    var X = StrataSpatial;
+    StrataSemantic.recoveryStart = X.phase.customer + (X.phase.exit - X.phase.customer) * .58;
+    StrataSemantic.recoveryReform = StrataSemantic.recoveryStart + (X.phase.exit - StrataSemantic.recoveryStart) * .5;
+    const feature = (prefix, title, benefit, slot = 0) => ({ prefix, title, benefit, slot });
+    const revised = (fs, title, body) => fs.map((f, i) => i === 0 ? { ...f, title, benefit: body } : f);
+    function program(id, seconds, base, mold, material) {
+        const story = S.get(id), product = StrataEco.product(id), p = X.phase, m = X.mold;
+        const cue = (start, end, scope, features) => ({ start: start * seconds, end: end * seconds, scope: id + '|' + scope, features });
+        const first = base[0];
+        const mfg = story.process === 'mold' ? [cue(0, m.fill * p.product, 'manufacturing', mold[0]), cue(m.fill * p.product, m.release * p.product, 'manufacturing', [feature('mfg-core', 'Aperture formation', 'Material forms around the tooling cores'), feature('mfg-lower', 'Mold cavity', 'Illustrative controlled geometry', 1)]), cue(m.release * p.product, m.inspect * p.product, 'manufacturing', mold[1]), cue(m.inspect * p.product, m.finished * p.product, 'manufacturing', mold[2]), cue(m.finished * p.product, p.product, 'manufacturing', mold[3])] : [
+            cue(0, m.fill * p.product, 'manufacturing', [feature('mfg-fixture', 'Production fixture', 'Representative tooling supports the component'), ...base.slice(0, 1).map(f => ({ ...f, slot: 1 }))]),
+            cue(m.fill * p.product, m.release * p.product, 'manufacturing', revised(base, first.title + ' / formation', story.making)),
+            cue(m.release * p.product, m.inspect * p.product, 'manufacturing', revised(base, 'Component relationships', first.benefit)),
+            cue(m.inspect * p.product, p.product, 'manufacturing', revised(base, 'Finished ' + first.title.toLowerCase(), first.benefit))
+        ];
+        const service = StrataLifecycle.isService(id), scope = service ? 'service' : 'operation', caseStudy = StrataLifecycle.cases[id];
+        const operational = revised(base, service ? 'Service interface' : first.title + ' / in use', story.operation);
+        const op2 = material && !service ? [...revised(base.slice(0, 1), first.title + ' / function', first.benefit), { ...material, slot: (first.slot === 1 ? 0 : 1) }] : revised(base, service ? 'Modular replacement' : first.title + ' / function', story.benefit);
+        const customerScope = caseStudy ? 'product' : 'lifecycle';
+        const environment = product.category === 'frames' || product.category === 'trommels' ? feature('support', 'Installation support', 'Illustrative integration into a supporting structure', 2) : service ? feature('workbench', 'Service environment', 'Representative replacement context', 2) : feature('rack-shelf', 'Replacement inventory', 'Illustrative stock and distribution context', 2);
+        const benefit = revised(base, 'Application benefit', story.benefit), customer = caseStudy ? benefit : [...benefit, environment];
+        const customerCues = id === 'poly-maxi' ? [cue(p.customer, StrataSemantic.recoveryStart, customerScope, customer), cue(StrataSemantic.recoveryStart, StrataSemantic.recoveryReform, 'recovery-breakdown', [feature('transport-', 'Material recovery', 'Illustrative transition from panel to regrind', 0), feature('rack-shelf', 'Recovery context', 'Representative handling environment', 2)]), cue(StrataSemantic.recoveryReform, p.exit, 'recovery-reform', [feature('transport-', 'Reforming material', 'Illustrative transition back to panel geometry', 0), feature('rack-shelf', 'Recycling initiative', 'Model eligibility is not established', 2)])] : [cue(p.customer, p.exit, customerScope, customer)];
+        return [...mfg, cue(p.product, .36, 'product', base), cue(.36, p.operation, 'product', revised(base, 'Assembly / ' + first.title.toLowerCase(), first.benefit)), cue(p.operation, .60, scope, operational), cue(.60, p.customer, scope, op2), ...customerCues];
+    }
+    StrataSemantic.program = program;
+    function at(cues, time) { return cues.find(c => time >= c.start && time < c.end)?.features ?? []; }
+    StrataSemantic.at = at;
+})(StrataSemantic || (StrataSemantic = {}));
+
+"use strict";
+/** RC4: viewport-contained presentation adapter. Uses the existing sole RAF host. */
+var StrataPresentation;
+(function (StrataPresentation) {
+    var D = StrataPresentationDomain;
+    var E = StrataEco;
+    var M = StrataMotion;
+    var R = StrataRender;
+    var B = StrataSurfaceTransition;
+    var Factory = StrataFactory;
+    var F = StrataManufacturing;
+    var S = StrataStory;
+    var N = StrataAnnotations;
+    let factory;
+    let factorySeconds = 0, factoryLast = 0;
+    let factoryBridgeSource = false;
+    const factoryScene = () => factory ?? (factory = new Factory.Scene());
+    const factoryClock = (t, running) => { if (running && factoryLast)
+        factorySeconds += Math.max(0, t - factoryLast) / 1000; factoryLast = running ? t : 0; };
+    let lifecycleScene;
+    let operation;
+    let manufacturing, displayedParts, annotation;
+    let visibleParticles = [], particleSize = 1, bridgeParticles = [], bridgeDrain;
+    function clearMaterial() { visibleParticles = []; particleSize = 1; }
+    function drawMaterial(cam, size, parts, section = false) { visibleParticles = parts; particleSize = size; renderer?.draw(cam, 0, '', false, section, size, parts, false); }
+    function clearAnnotations() { annotation?.clear(); activeInformation = []; }
+    let annotationMode = 'tracking';
+    // #region RC8-P3.3: shared semantic cue schedule
+    let activeInformation = [];
+    let informationCache;
+    function annotationSchedule(slide) {
+        if (slide.kind !== 'product')
+            return [];
+        const story = S.get(slide.id), features = storyFeatures(slide.id), track = operation ? materialTrack(operation) : null;
+        const key = `${slide.id}|${slide.seconds}|${track?.seed ?? 'none'}`;
+        if (informationCache?.key === key)
+            return informationCache.cues;
+        const cues = StrataSemantic.program(slide.id, slide.seconds, features, moldCues, track?.feature);
+        informationCache = { key, cues };
+        return cues;
+    }
+    function cueFeatures(s) { return transport.kind === 'inspect' || reducedQuery.matches ? storyFeatures(s.id) : StrataSemantic.at(annotationSchedule(s), transport.time); }
+    const annotationInsets = (h) => compositor?.layoutInsets(h) ?? { top: 0, bottom: 0 };
+    function presentAnnotations(features, inventory, w, h, scope, tracking, _reveal = 1) {
+        activeInformation = features;
+        const slide = slides[index], e = slide && transport.kind !== 'inspect' ? N.envelopes(annotationSchedule(slide), transport.time, slide.seconds, reducedQuery.matches) : [];
+        const policies = { fixed: () => annotation?.present(features, inventory, w, h, scope, e, annotationInsets(h)), tracking: () => annotation?.update(tracking(), w, h, 1, 'tethered', e) };
+        policies[annotationMode]();
+    }
+    // #endregion
+    const annotationDetail = () => renderProfile === 'realism' ? 'realism' : 'canonical';
+    const formedPanel = { prefix: 'media', title: 'Formed panel', benefit: 'Ready for inspection', slot: 1 };
+    const featureInventory = new Map();
+    function storyFeatures(id) { const found = featureInventory.get(id); if (found)
+        return found; const story = S.get(id), features = story.features.map((f, i) => ({ ...f, slot: (story.process === 'mold' && story.features.some(x => x.prefix === 'media') ? (f.prefix === 'media' ? 1 : 0) : i) })); featureInventory.set(id, features); return features; }
+    const moldCues = [
+        [{ prefix: 'mfg-core', title: 'Aperture cores', benefit: 'Define the screening openings' }, { prefix: 'mfg-lower', title: 'Tooling', benefit: 'Repeatable panel geometry' }],
+        [{ prefix: 'mfg-upper-platen-back', title: 'Tooling release', benefit: 'Reveal the formed geometry' }, formedPanel],
+        [{ prefix: 'mfg-gauge', title: 'Dimensional inspection', benefit: 'Supports consistent modular fit' }, formedPanel],
+        [{ prefix: 'media', title: 'Finished panel', benefit: 'Modular fit and screening geometry', slot: 1 }]
+    ];
+    const moldFeatures = (t) => moldCues[Number(t >= X.mold.release) + Number(t >= X.mold.inspect) + Number(t >= X.mold.finished)];
+    const materialTracks = new WeakMap();
+    const manufacturingInventories = new WeakMap();
+    function manufacturingInventory(p) { const found = manufacturingInventories.get(p); if (found)
+        return found; const inventory = [...p.parts, ...p.operations.map(op => op.part)]; manufacturingInventories.set(p, inventory); return inventory; }
+    const eligibleMaterial = (p, size) => p.active && p.state < 2 && p.r > size * .003 && p.medium !== 'water' && p.medium !== 'slurry';
+    function materialTrack(scene) {
+        const prior = materialTracks.get(scene);
+        if (prior !== undefined)
+            return prior;
+        const scores = new Map();
+        scene.samples.forEach(s => s.particles.forEach(p => { if (!eligibleMaterial(p, scene.assembly.size))
+            return; const v = scores.get(p.seed) ?? { pass: 0, contact: 0 }; v.pass += Number(p.state === 1); v.contact += Number(p.contact > 0 && p.r > scene.assembly.size * .005); scores.set(p.seed, v); }));
+        const best = Array.from(scores.entries()).sort((a, b) => b[1].pass - a[1].pass || b[1].contact - a[1].contact || a[0] - b[0])[0];
+        if (!best || best[1].pass + best[1].contact === 0) {
+            materialTracks.set(scene, null);
+            return null;
+        }
+        const seed = best[0], kind = best[1].pass > 0 ? 'passing' : 'contact', id = `event-material-${seed}`;
+        const baseFeatures = storyFeatures(scene.id), used = new Set(baseFeatures.map((f, i) => N.featureSlot(f, i))), slot = [0, 1, 2].find(x => !used.has(x)) ?? 3;
+        const feature = { prefix: id, ...(slot === 3 ? {} : { slot }), title: kind === 'passing' ? 'Passing material' : 'Material contact', benefit: kind === 'passing' ? 'Tracked passing-fraction particle' : 'Tracked contact-event particle' };
+        const part = { id, name: 'Material event', mesh: StrataLiving.rockMesh(seed), origin: [0, 0, 0], offset: [0, 0, 0], color: [1, 1, 1], metal: 0, rough: 1, parent: 'annotation', surfaceDetail: 'canonical', presentation: { pivot: [0, 0, 0], scale: [1, 1, 1], angle: 0 } };
+        const track = { feature, part, kind, seed, features: [...baseFeatures, feature], inventory: [...scene.assembly.parts, part] };
+        // Preserve the established feature slots; compact layouts expose the remaining event through Story & features.
+        const ordered = [...baseFeatures, feature];
+        const result = { ...track, features: ordered };
+        materialTracks.set(scene, result);
+        return result;
+    }
+    function materialTarget(track, particles, size) {
+        const p = particles.find(p => p.seed === track.seed && eligibleMaterial(p, size));
+        if (!p)
+            return undefined;
+        const target = track.part;
+        target.origin[0] = p.x;
+        target.origin[1] = p.y;
+        target.origin[2] = p.z;
+        target.presentation.scale.fill(p.r);
+        target.presentation.angle = p.spin;
+        return target;
+    }
+    // #endregion
+    function setStage(parts) { if (!displayedParts || parts.length !== displayedParts.length || parts.some((p, i) => p !== displayedParts[i])) {
+        renderer?.setParts(parts);
+        displayedParts = parts;
+    } }
+    const $ = (id) => document.getElementById(id);
+    const button = (id) => $(id), input = (id) => $(id), text = (id, value) => { const el = $(id); if (el.textContent !== value)
+        el.textContent = value; const peer = { prTitle: 'prImmTitle', prKicker: 'prImmKicker' }[id]; if (peer) {
+        const node = $(peer);
+        if (node && node.textContent !== value)
+            node.textContent = value;
+    } };
+    const reducedQuery = matchMedia('(prefers-reduced-motion: reduce)');
+    const titles = { media: 'Precision in every opening.', protection: 'Protection beneath the surface.', stringers: 'Strength starts underneath.', frames: 'From components to systems.', trommels: 'Engineering in motion.', accessories: 'Every connection matters.' };
+    const narrative = { media: ['A procedural surface resolves into the recognizable screen media.', 'The shape and spacing of the openings give the screen its geometric character.', 'Small particles can clear a suitable opening; larger particles may be retained.', 'One model can become a product illustration, a comparison or a customer explanation.', 'The next product builds on a different part of the screening ecosystem.'], protection: ['Independent layers converge into the protective product study.', 'The surface and backing are represented as distinct components.', 'Separate the elements to reveal how the protective surface relates to its substrate.', 'The complete construction makes a complex material story easier to communicate.', 'The layers reorganize into the next product story.'], stringers: ['Structural profiles and repeated attachments resolve into the rail assembly.', 'The rail establishes a support relationship for the media and attachment concepts.', 'The separated components reveal the profile and mounting relationships.', 'The assembled support concept can be explored from any angle.', 'The support system gives way to a new structural perspective.'], frames: ['Repeated structural members and media converge into a complete deck concept.', 'Modular panels are organized across a supporting frame.', 'The screening surface separates to reveal the structural members below.', 'The complete deck illustrates the relationship between media and structure.', 'The planar system gives way to a different screening concept.'], trommels: ['Structural rings, rails and radial panels converge around a common axis.', 'Modular media surrounds a rotating cylindrical screening concept.', 'A sectional view reveals the internal helical scroll and material-control components.', 'The complete drum rotates as a coordinated assembly.', 'The radial elements reorganize into the next product story.'], accessories: ['Individual component surfaces converge into a recognizable accessory study.', 'The component geometry illustrates a mechanical relationship.', 'The separated view clarifies the shape and relative position of the elements.', 'Precise component illustrations can make technical communication more approachable.', 'The next scene introduces another part of the creative workflow.'] };
+    const creativeFrames = [{ id: 'catalog', title: 'One model. Many creative possibilities.', caption: 'An illustrated catalog transforms the product ecosystem into a browsable reference.', label: 'Product literature · 40 studies' }, { id: 'comparison', title: 'Make the differences visible.', caption: 'Technical comparisons turn complex structures into understandable, reusable visual communication.', label: 'Technical illustration · shared product geometry' }, { id: 'marketing', title: 'Built for visual storytelling.', caption: 'The same assets can support product campaigns, editorial design and animated customer experiences.', label: 'Marketing composition · original creative assets' }];
+    const labels = ['Manufacturing', 'Product features', 'In operation', 'Customer value', 'Next experience'];
+    let host, assets, renderer, assembly, plan, slides = [], mode = 'showcase', index = 0, visible = false, dirty = false, lastDraw = -Infinity, lastPhase = -1, lastCopy = '', menuPage = 0, readyIntro = false, revision = 0, manualCamera = { yaw: -.76, pitch: .48, zoom: 1, orthographic: true, panX: 0, panY: 0 }, lastCamera = manualCamera, staticFallback = false;
+    // #region RC8-P4 spatial navigation / viewport ownership
+    var X = StrataSpatial;
+    let navigation = { kind: 'story' }, addresses = [], demoKey = '';
+    let viewport = 'contained';
+    let compositor;
+    const setViewport = (kind) => { const was = viewport; viewport = kind; if (was !== kind && (was === 'contained' || kind === 'contained'))
+        compositor?.request(kind !== 'contained'); $('prShell').dataset.viewport = kind; button('prFull').setAttribute('aria-pressed', String(kind !== 'contained')); button('prFull').setAttribute('aria-label', kind !== 'contained' ? 'Exit fullscreen or immersive viewport' : 'Enter fullscreen'); button('prImmersive').setAttribute('aria-pressed', String(kind !== 'contained')); invalidate(); };
+    const requestedSlide = () => transport.kind === 'transition' ? transport.target : index;
+    const addressIndex = () => navigation.kind === 'story' ? X.locate(addresses, requestedSlide(), transport.kind === 'transition' ? 0 : transport.time) : navigation.address;
+    const boundary = () => mode === 'exhibition' ? 'loop' : 'bounded';
+    const resetNavigation = () => { navigation = { kind: 'story' }; };
+    function compileAddresses() { addresses = X.compile(slides, StrataLifecycle.isService); resetNavigation(); demoKey = ''; }
+    function updateDemoUI() {
+        const i = addressIndex(), a = addresses[i];
+        if (!a)
+            return;
+        const key = `${a.slide}|${i}|${addresses.length}|${mode}`;
+        if (demoKey !== key) {
+            demoKey = key;
+            text('prDemoLabel', `${a.label} · ${i + 1}/${addresses.length}`);
+            const own = addresses.map((item, n) => ({ item, n })).filter(q => q.item.slide === a.slide);
+            $('prDemoSteps').replaceChildren(...own.map(({ item, n }, j) => { const b = document.createElement('button'); b.textContent = String(j + 1).padStart(2, '0'); b.setAttribute('aria-label', item.label); b.title = item.label; b.setAttribute('aria-current', n === i ? 'step' : 'false'); b.onclick = () => requestDemo(n); return b; }));
+        }
+        button('prDemoPrev').disabled = boundary() === 'bounded' && i === 0;
+        button('prDemoNext').disabled = boundary() === 'bounded' && i === addresses.length - 1;
+        $('prShell').dataset.interaction = transport.kind === 'inspect' ? 'inspection' : 'presentation';
+        $('prShell').dataset.demo = String(i);
+        $('prShell').dataset.demoKind = a.kind;
+    }
+    function requestDemo(address) { navigation = { kind: 'requested', address }; updateDemoUI(); invalidate(); }
+    function moveDemo(delta) { const current = addressIndex(), target = X.step(addresses.length, current, delta, boundary()); if (target !== current) {
+        compositor?.chrome('hide');
+        compositor?.pulse();
+        requestDemo(target);
+    } }
+    function commitNavigation() {
+        if (navigation.kind !== 'requested')
+            return;
+        const address = navigation.address, a = addresses[address];
+        navigation = { kind: 'demo', address };
+        readyIntro = false;
+        silence();
+        // A manufacturing destination can reuse the existing continuous surface bridge.
+        // Other phases seek their actual geometry rather than morphing into a false manufacturing pose.
+        const bridgeable = a.slide !== index && D.geometric(slides[a.slide]) && !reducedQuery.matches && !staticFallback;
+        const source = bridgeable ? captureStage() : undefined;
+        if (source) {
+            beginBridge(source, a.slide, true, 1200, false, transport.time, 0, lastCamera, a.start);
+            return;
+        }
+        const travel = a.slide === index && slides[index].kind === 'product' && !reducedQuery.matches && !staticFallback && !bridge && transport.kind !== 'inspect' && Math.abs(transport.time - a.start) > .08;
+        if (travel) {
+            transport = { kind: 'travel', time: transport.time, anchor: now(), from: transport.time, to: a.start, duration: 480 };
+            lastPhase = -1;
+            lastCopy = '';
+            playingUI();
+            invalidate();
+            return;
+        }
+        seek(D.elapsed(slides, a.slide, a.start));
+        start(a.start);
+    }
+    let railMotion = { kind: 'idle' };
+    const railAddress = (base, delta) => X.step(addresses.length, base.address, delta, boundary());
+    function railCaptureMode(base) { const targets = [-1, 1].map(delta => railAddress(base, delta)).filter(i => i !== base.address); return base.surface && !staticFallback && !reducedQuery.matches && targets.every(i => D.geometric(slides[addresses[i].slide])) ? 'live' : 'snapshot'; }
+    function acquireRail() {
+        if (railMotion.kind === 'active')
+            return railCaptureMode(railMotion.base);
+        const base = { index, time: transport.time, address: addressIndex(), navigation, transport: { ...transport }, camera: { ...lastCamera }, surface: reducedQuery.matches ? undefined : captureStage(), bridge, drain: bridgeDrain, particles: bridgeParticles, intro: readyIntro };
+        railMotion = { kind: 'active', base, target: { kind: 'none' } };
+        navigation = { kind: 'demo', address: base.address };
+        narration?.pause();
+        transport = transport.kind === 'transition' ? { ...transport, paused: true } : { kind: 'paused', time: base.time };
+        invalidate();
+        return railCaptureMode(base);
+    }
+    function restoreRail(base) {
+        factoryBridgeSource = false;
+        factoryLast = 0;
+        compositor?.sharedSurface('local');
+        bridge = base.bridge;
+        bridgeDrain = base.drain;
+        bridgeParticles = base.particles;
+        bridgeEffects = bridge ? new StrataBridgeEffects.Materialization(bridge) : undefined;
+        transport = base.transport.kind === 'transition' ? { ...base.transport, paused: true } : { kind: 'paused', time: base.time };
+        readyIntro = base.intro;
+        lastCamera = base.camera;
+        displayedParts = undefined;
+        bridge && renderer?.setParts(bridge.parts);
+        button('prExplore').disabled = transport.kind === 'transition';
+        lastCopy = '';
+        lastPhase = -1;
+        invalidate();
+    }
+    function prepareRail(base, address) {
+        const a = addresses[address], s = slides[a.slide];
+        const kind = address === base.address || reducedQuery.matches || staticFallback || !D.geometric(s) ? 'deferred' : base.surface ? 'bridge' : a.slide === base.index && !base.bridge ? 'local' : 'deferred';
+        const actions = { deferred: () => ({ kind: 'deferred', address }), local: () => ({ kind: 'local', address }), bridge: () => { beginBridge(base.surface, a.slide, false, 1200, false, base.time, 0, base.camera, a.start, 'spatial'); return { kind: 'bridge', address }; } };
+        return actions[kind]();
+    }
+    function sampleRail(delta, p) {
+        const session = railMotion;
+        if (session.kind !== 'active' || !p && session.target.kind === 'none')
+            return;
+        const address = railAddress(session.base, delta);
+        const current = session.target;
+        const target = current.kind === 'none' || current.address !== address ? (restoreRail(session.base), prepareRail(session.base, address)) : current;
+        railMotion = { ...session, target };
+        const apply = { none: () => { }, deferred: () => { }, local: () => { transport = { kind: 'paused', time: session.base.time + (addresses[address].start - session.base.time) * p }; readyIntro = false; }, bridge: () => { const t = transport; if (t.kind === 'transition')
+                transport = { ...t, progress: p, paused: true }; } };
+        apply[target.kind]();
+        $('prCanvas').dataset.gestureMorph = p.toFixed(5);
+        invalidate();
+    }
+    function settleRail(delta) {
+        const session = railMotion;
+        railMotion = { kind: 'idle' };
+        delete $('prCanvas').dataset.gestureMorph;
+        if (session.kind !== 'active')
+            return;
+        const base = session.base, address = railAddress(base, delta), target = session.target;
+        if (!delta || address === base.address) {
+            restoreRail(base);
+            navigation = base.navigation;
+            const t = base.transport;
+            transport = t.kind === 'playing' ? { ...t, anchor: now() - t.time * 1000 } : t.kind === 'transition' ? { ...t, anchor: now() - t.progress * t.duration } : t.kind === 'travel' ? { kind: 'paused', time: base.time } : t;
+            playingUI();
+            return;
+        }
+        const a = addresses[address];
+        navigation = { kind: 'demo', address };
+        if (target.kind === 'bridge' && target.address === address && transport.kind === 'transition') {
+            transport = { ...transport, progress: 1, resume: true, paused: false };
+            silence();
+            finishBridge(now());
+            playingUI();
+            invalidate();
+            return;
+        }
+        if (target.kind === 'local' && target.address === address) {
+            silence();
+            start(a.start);
+            return;
+        }
+        restoreRail(base);
+        requestDemo(address);
+    }
+    // #endregion
+    function chapter(delta) { resetNavigation(); go(X.step(slides.length, requestedSlide(), delta, boundary()), isPlaying()); }
+    // #endregion
+    let bridge, bridgeEffects, arrived = false;
+    let transport = { kind: 'ready', time: 0 };
+    let highlightId = '';
+    let welcome;
+    const welcomeCamera = { yaw: 0, pitch: 0, zoom: 1.02, orthographic: true, panX: 0, panY: 0, rootAngle: 0 };
+    function welcomeAssets() { return [{ kind: 'factory', name: 'Live manufacturing facility · illustrative', parts: factoryScene().evaluate(factorySeconds), size: Factory.size }]; }
+    /** The circular aperture belongs exclusively to the settled logo composition.
+     *  Morph surfaces and industrial models always use the unmasked stage. */
+    function displayWelcomeAsset(a) {
+        renderer?.setPortal?.(0);
+        renderer?.setParts(a.kind === 'logo' ? [...a.parts, ...StrataPortal.interior(a.size)] : a.parts);
+        if (a.kind === 'logo')
+            renderer?.setPortal?.(.46);
+        text('prStageLabel', a.name);
+    }
+    function showWelcome() {
+        factoryLast = 0;
+        welcomeVoiceSeconds = 0;
+        welcomeVoiceLast = 0;
+        clearMaterial();
+        clearAnnotations();
+        displayedParts = undefined;
+        readyIntro = true;
+        const items = welcomeAssets();
+        welcome = { items, index: 0, elapsed: 0, last: 0, paused: reducedQuery.matches };
+        $('prShell').classList.add('pr-welcoming');
+        $('prWelcome').hidden = false;
+        button('prWelcomeMotion').hidden = staticFallback || reducedQuery.matches;
+        button('prWelcomeMotion').setAttribute('aria-pressed', String(welcome.paused));
+        text('prWelcomeMotion', 'Pause animation');
+        button('prFactoryOrbit').hidden = staticFallback;
+        button('prFactoryOrbit').setAttribute('aria-pressed', 'false');
+        text('prFactoryOrbit', 'Orbit view');
+        displayWelcomeAsset(items[0]);
+        text('prSceneTag', 'LIVE INDUSTRIAL GEOMETRY');
+        text('prSceneIndex', 'PREVIEW');

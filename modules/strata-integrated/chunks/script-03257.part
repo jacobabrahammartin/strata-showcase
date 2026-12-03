@@ -1,0 +1,1000 @@
+    Zenith.lerp = (a, b, t) => a + (b - a) * t;
+    function assert(ok, message) {
+        if (!ok)
+            throw new Error(message);
+    }
+    const finite = (...v) => v.every(Number.isFinite);
+    const clone = (v) => JSON.parse(JSON.stringify(v));
+    const validDirection = (d) => d === 'cw' || d === 'ccw' || d === 'both';
+    function compilePath(shape, inset = 0) {
+        const points = [];
+        const named = {};
+        const append = (x, y) => {
+            const n = points.length;
+            if (n === 0 || Math.hypot(x - points[n - 2], y - points[n - 1]) > 1e-9)
+                points.push(x, y);
+        };
+        const closed = shape.kind !== 'path' || shape.topology === 'closed';
+        switch (shape.kind) {
+            case 'rounded-rectangle': {
+                const w = shape.width - 2 * inset, h = shape.height - 2 * inset, r = Math.min(w / 2, h / 2, Math.max(0, shape.radius - inset));
+                assert(finite(w, h, r) && w > 0 && h > 0, 'Invalid inset or rounded rectangle');
+                const a = w - 2 * r, b = h - 2 * r, c = Math.PI * r / 2, L = 2 * a + 2 * b + 4 * c;
+                Object.assign(named, { 'top-left': 1 - c / 2 / L, 'top-center': a / 2 / L, 'top-right': (a + c / 2) / L, 'right-center': (a + c + b / 2) / L, 'bottom-right': (a + b + 1.5 * c) / L, 'bottom-center': (1.5 * a + b + 2 * c) / L, 'bottom-left': (2 * a + b + 2.5 * c) / L, 'left-center': (2 * a + 1.5 * b + 3 * c) / L });
+                const centers = [[w / 2 - r, -h / 2 + r], [w / 2 - r, h / 2 - r], [-w / 2 + r, h / 2 - r], [-w / 2 + r, -h / 2 + r]];
+                append(-w / 2 + r, -h / 2);
+                centers.forEach(([x, y], i) => {
+                    const start = -Math.PI / 2 + i * Math.PI / 2;
+                    const n = 2 * Math.max(4, Math.ceil(r * Math.PI / 2 / 3));
+                    for (let j = 0; j <= n; j++) {
+                        const t = start + j / n * Math.PI / 2;
+                        append(x + r * Math.cos(t), y + r * Math.sin(t));
+                    }
+                });
+                break;
+            }
+            case 'ellipse': {
+                const a = shape.width / 2 - inset, b = shape.height / 2 - inset;
+                assert(finite(a, b) && a > 0 && b > 0, 'Invalid ellipse');
+                const n = Math.max(64, Math.min(2048, Math.ceil(2 * Math.PI * Math.max(a, b) / 1.5)));
+                for (let i = 0; i < n; i++) {
+                    const t = -Math.PI / 2 + i / n * 2 * Math.PI;
+                    append(a * Math.cos(t), b * Math.sin(t));
+                }
+                break;
+            }
+            case 'path': {
+                assert(shape.points.length >= 2 && shape.points.length <= 8192, 'Path point count outside 2–8192');
+                assert(shape.points.every(p => finite(...p)), 'Nonfinite path');
+                // Custom paths use normal-offset profiles; inset is applied at mesh creation.
+                const clean = [];
+                shape.points.forEach(p => {
+                    const last = clean.at(-1);
+                    if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 1e-9)
+                        clean.push(p);
+                });
+                if (closed && clean.length > 1 && Math.hypot(clean[0][0] - clean.at(-1)[0], clean[0][1] - clean.at(-1)[1]) < 1e-9)
+                    clean.pop();
+                assert(clean.length >= (closed ? 3 : 2), 'Degenerate custom path');
+                clean.forEach((p, i) => { const a = clean[i === 0 ? (closed ? clean.length - 1 : 0) : i - 1], b = clean[i === clean.length - 1 ? (closed ? 0 : i) : i + 1]; const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1; append(p[0] - dy / len * inset, p[1] + dx / len * inset); });
+                Object.values(shape.anchors ?? {}).forEach(v => assert(Number.isFinite(v) && v >= 0 && v <= 1, 'Invalid named anchor'));
+                Object.assign(named, shape.anchors ?? {});
+                break;
+            }
+        }
+        const n = points.length;
+        if (closed && Math.hypot(points[n - 2] - points[0], points[n - 1] - points[1]) < 1e-8)
+            points.splice(n - 2, 2);
+        assert(points.length >= (closed ? 6 : 4), 'Degenerate path');
+        if (closed)
+            points.push(points[0], points[1]);
+        const arc = new Float64Array(points.length / 2);
+        for (let i = 1; i < arc.length; i++)
+            arc[i] = arc[i - 1] + Math.hypot(points[2 * i] - points[2 * i - 2], points[2 * i + 1] - points[2 * i - 1]);
+        const length = arc[arc.length - 1];
+        assert(length > 1e-8 && Number.isFinite(length), 'Zero or invalid path length');
+        for (let i = 0; i < arc.length; i++)
+            arc[i] /= length;
+        const p = { points: new Float64Array(points), arc, length, closed, anchors: named };
+        // Anchor projection makes sampled perimeter and named origin agree exactly.
+        if (shape.kind === 'rounded-rectangle' || shape.kind === 'ellipse') {
+            const w = shape.width / 2 - inset, h = shape.height / 2 - inset;
+            const target = { 'top-left': [-w, -h], 'top-right': [w, -h], 'bottom-left': [-w, h], 'bottom-right': [w, h], 'top-center': [0, -h], 'right-center': [w, 0], 'bottom-center': [0, h], 'left-center': [-w, 0] };
+            Object.entries(target).forEach(([key, value]) => { named[key] = nearest(p, value); });
+        }
+        return p;
+    }
+    Zenith.compilePath = compilePath;
+    function nearest(path, point) {
+        let best = Infinity, result = 0;
+        const a = path.points;
+        for (let i = 0; i < path.arc.length - 1; i++) {
+            const x = a[2 * i], y = a[2 * i + 1], dx = a[2 * i + 2] - x, dy = a[2 * i + 3] - y;
+            const t = Zenith.clamp(((point[0] - x) * dx + (point[1] - y) * dy) / (dx * dx + dy * dy));
+            const d = (point[0] - x - t * dx) ** 2 + (point[1] - y - t * dy) ** 2;
+            if (d < best) {
+                best = d;
+                result = Zenith.lerp(path.arc[i], path.arc[i + 1], t);
+            }
+        }
+        return result;
+    }
+    Zenith.nearest = nearest;
+    function resolve(path, origin) {
+        switch (origin.kind) {
+            case 'arc':
+                assert(Number.isFinite(origin.position), 'Invalid arc');
+                return path.closed ? Zenith.mod(origin.position) : Zenith.clamp(origin.position);
+            case 'point':
+                assert(finite(...origin.position), 'Invalid point');
+                return nearest(path, origin.position);
+            case 'anchor': {
+                const v = path.anchors[origin.name];
+                assert(v !== undefined, 'Anchor not defined on this shape');
+                return v;
+            }
+        }
+    }
+    Zenith.resolve = resolve;
+    function pointAt(path, s) {
+        const t = path.closed ? Zenith.mod(s) : Zenith.clamp(s);
+        let lo = 0, hi = path.arc.length - 1;
+        while (hi - lo > 1) {
+            const m = (hi + lo) >> 1;
+            if (path.arc[m] <= t)
+                lo = m;
+            else
+                hi = m;
+        }
+        const f = (t - path.arc[lo]) / (path.arc[hi] - path.arc[lo]);
+        return [Zenith.lerp(path.points[2 * lo], path.points[2 * hi], f), Zenith.lerp(path.points[2 * lo + 1], path.points[2 * hi + 1], f)];
+    }
+    Zenith.pointAt = pointAt;
+    function layerProgress(progress, layer) { return Zenith.clamp((progress - layer.interval[0]) / (layer.interval[1] - layer.interval[0])); }
+    Zenith.layerProgress = layerProgress;
+    function distance(path, s, o, d) {
+        const cw = path.closed ? Zenith.mod(s - o) : s - o, ccw = path.closed ? Zenith.mod(o - s) : o - s;
+        switch (d) {
+            case 'cw': return path.closed ? cw : cw < 0 ? Infinity : cw / Math.max(1e-12, 1 - o);
+            case 'ccw': return path.closed ? ccw : ccw < 0 ? Infinity : ccw / Math.max(1e-12, o);
+            case 'both': return path.closed ? 2 * Math.min(cw, ccw) : s >= o ? cw / Math.max(1e-12, 1 - o) : ccw / Math.max(1e-12, o);
+        }
+    }
+    Zenith.distance = distance;
+    /** Visible intervals in the canonical direction, including seam crossing. */
+    function intervals(path, o, d, p) {
+        p = Zenith.clamp(p);
+        if (p === 0)
+            return [];
+        if (!path.closed) {
+            const low = d === 'cw' ? o : o * (1 - p), high = d === 'ccw' ? o : o + (1 - o) * p;
+            return high > low ? [[low, high]] : [];
+        }
+        if (p === 1)
+            return [[0, 1]];
+        const shift = { cw: 0, ccw: -1, both: -.5 }[d], start = Zenith.mod(o + shift * p), end = start + p;
+        return end <= 1 ? [[start, end]] : [[start, 1], [0, end - 1]];
+    }
+    Zenith.intervals = intervals;
+    /** Solid elliptical swept profile. Interleaved xy,z, normal xyz, normalized arc, radial coordinate. */
+    function mesh(path, layer, customInset = 0) {
+        const n = path.arc.length, sides = layer.kind === 'halo' ? 2 : 12;
+        const stride = 8;
+        const vertices = new Float32Array(n * sides * stride), indices = new Uint32Array((n - 1) * (layer.kind === 'halo' ? 1 : sides) * 6);
+        let k = 0;
+        for (let i = 0; i < n; i++) {
+            const prev = i === 0 ? (path.closed ? n - 2 : 0) : i - 1, next = i === n - 1 ? (path.closed ? 1 : n - 1) : i + 1;
+            const ax = path.points[2 * i] - path.points[2 * prev], ay = path.points[2 * i + 1] - path.points[2 * prev + 1], bx = path.points[2 * next] - path.points[2 * i], by = path.points[2 * next + 1] - path.points[2 * i + 1];
+            const al = Math.hypot(ax, ay) || 1, bl = Math.hypot(bx, by) || 1, dx = ax / al + bx / bl, dy = ay / al + by / bl, len = Math.hypot(dx, dy) || 1;
+            const nx = dy / len, ny = -dx / len;
+            for (let j = 0; j < sides; j++) {
+                const theta = 2 * Math.PI * j / sides, co = Math.cos(theta), si = Math.sin(theta), r = layer.width / 2, dep = Math.max(.01, layer.depth / 2), q = (i * sides + j) * stride;
+                const norm = Math.hypot(co / r, si / dep) || 1;
+                vertices.set([path.points[2 * i] + nx * (r * co - customInset), path.points[2 * i + 1] + ny * (r * co - customInset), layer.kind === 'halo' ? -8 : si * dep + layer.depth / 2, nx * co / r / norm, ny * co / r / norm, si / dep / norm, path.arc[i], co], q);
+                if (i < n - 1 && (layer.kind !== 'halo' || j === 0)) {
+                    const a = i * sides + j, b = i * sides + (j + 1) % sides, c = a + sides, d = b + sides;
+                    indices.set([a, b, c, b, d, c], k);
+                    k += 6;
+                }
+            }
+        }
+        return { path, vertices, indices };
+    }
+    Zenith.mesh = mesh;
+    // #endregion
+    // #region Public engine — explicit state, bounded ownership
+    class Engine {
+        capacity;
+        assetLimit;
+        shapeRegistry = new Map();
+        profileRegistry = new Map();
+        assets = new Map();
+        slots;
+        generations;
+        free;
+        listeners = new Set();
+        active = [];
+        clock = 0;
+        lifecycle = 'ready';
+        constructor(capacity = 32, assetLimit = 64) {
+            this.capacity = capacity;
+            this.assetLimit = assetLimit;
+            assert(Number.isInteger(capacity) && capacity > 0 && capacity <= 4096 && Number.isInteger(assetLimit) && assetLimit > 0, 'Invalid budget');
+            this.slots = new Array(capacity);
+            this.generations = new Uint32Array(capacity);
+            this.free = Array.from({ length: capacity }, (_, i) => capacity - 1 - i);
+        }
+        live() { assert(this.lifecycle === 'ready', 'Engine disposed'); }
+        get(h) { this.live(); const i = this.slots[h.slot]; assert(i && i.handle.generation === h.generation, 'Stale stroke handle'); return i; }
+        emit(kind, handle) { this.listeners.forEach(fn => fn({ kind, handle })); }
+        subscribe(fn) { this.live(); this.listeners.add(fn); return () => this.listeners.delete(fn); }
+        registerShape(id, shape) { this.live(); assert(!this.shapeRegistry.has(id) && this.shapeRegistry.size < this.assetLimit, 'Duplicate shape or registry capacity'); compilePath(shape); this.shapeRegistry.set(id, clone(shape)); }
+        registerProfile(id, profile) { this.live(); assert(!this.profileRegistry.has(id) && this.profileRegistry.size < this.assetLimit, 'Duplicate profile or registry capacity'); assert(profile.layers.length > 0 && profile.layers.length <= 16, 'Invalid layer count'); const ids = new Set(); profile.layers.forEach(l => { assert(!ids.has(l.id) && finite(l.inset, l.width, l.depth, l.metal, l.emission, ...l.color, ...l.interval) && l.width > 0 && l.depth >= 0 && l.metal >= 0 && l.metal <= 1 && l.emission >= 0 && l.color.every(v => v >= 0 && v <= 1) && l.interval[0] >= 0 && l.interval[1] <= 1 && l.interval[1] > l.interval[0], 'Invalid layer'); ids.add(l.id); }); this.profileRegistry.set(id, clone(profile)); }
+        compileAsset(shape, profile) {
+            this.live();
+            const key = JSON.stringify([shape, profile]);
+            const old = this.assets.get(key);
+            if (old)
+                return old;
+            const s = this.shapeRegistry.get(shape), p = this.profileRegistry.get(profile);
+            assert(s && p, 'Unknown shape/profile');
+            assert(this.assets.size < this.assetLimit, 'Compiled asset budget exhausted');
+            const layers = p.layers.map(spec => ({ spec, geometry: mesh(compilePath(s, spec.inset), spec) }));
+            const asset = { key, layers };
+            this.assets.set(key, asset);
+            return asset;
+        }
+        preload(shape, profile) { this.compileAsset(shape, profile); }
+        acquire(o) { this.live(); assert(this.free.length, 'Stroke pool exhausted'); assert(validDirection(o.direction), 'Invalid traversal direction'); const asset = this.compileAsset(o.shape, o.profile); const origins = Float64Array.from(asset.layers, l => resolve(l.geometry.path, o.origin)); assert(finite(o.pose.x, o.pose.y, o.pose.scale, o.pose.tilt, o.progress ?? 0) && o.pose.scale > 0, 'Invalid pose/progress'); const slot = this.free.pop(); const handle = Object.freeze({ slot, generation: ++this.generations[slot] }); const instance = { ...o, handle, asset, origin: clone(o.origin), origins, pose: { ...o.pose }, progress: Zenith.clamp(o.progress ?? 0), transport: { kind: 'idle' } }; this.slots[slot] = instance; this.active.push(instance); this.emit('acquired', handle); return handle; }
+        release(h) { const i = this.get(h); this.active.splice(this.active.indexOf(i), 1); this.slots[h.slot] = undefined; this.free.push(h.slot); this.emit('released', h); }
+        setShape(h, shape, profile = this.get(h).profile) { const i = this.get(h), asset = this.compileAsset(shape, profile); const origins = Float64Array.from(asset.layers, l => resolve(l.geometry.path, i.origin)); Object.assign(i, { shape, profile, asset, origins }); }
+        setOrigin(h, o) { const i = this.get(h); assert(i.progress === 0 || i.progress === 1, 'Change origin at endpoint; seek to zero or full first'); const values = i.asset.layers.map(l => resolve(l.geometry.path, o)); i.origins.set(values); i.origin = clone(o); }
+        setDirection(h, d) { assert(validDirection(d), 'Invalid traversal direction'); const i = this.get(h); assert(i.progress === 0 || i.progress === 1, 'Change direction at endpoint'); i.direction = d; }
+        setPose(h, p) { assert(finite(p.x, p.y, p.scale, p.tilt) && p.scale > 0, 'Invalid pose'); const i = this.get(h); Object.assign(i.pose, p); }
+        seek(h, p) { assert(Number.isFinite(p), 'Invalid progress'); const i = this.get(h); i.progress = Zenith.clamp(p); i.transport = { kind: 'idle' }; }
+        play(h, target, duration = 850) {
+            assert(finite(target, duration) && duration >= 0, 'Invalid motion');
+            const i = this.get(h), to = Zenith.clamp(target), d = duration * Math.abs(to - i.progress);
+            i.transport = d === 0 ? { kind: 'idle' } : { kind: 'running', from: i.progress, to, start: this.clock, duration: d };
+            if (d === 0) {
+                i.progress = to;
+                this.emit('settled', h);
+            }
+        }
+        construct(h, duration = 850) { this.play(h, 1, duration); }
+        deconstruct(h, duration = 850) { this.play(h, 0, duration); }
+        reverse(h, duration = 850) { const i = this.get(h), t = i.transport; this.play(h, t.kind === 'running' ? (t.to > i.progress ? 0 : 1) : t.kind === 'paused' ? (t.target > i.progress ? 0 : 1) : i.progress >= .5 ? 0 : 1, duration); }
+        pause(h) {
+            const i = this.get(h), t = i.transport;
+            if (t.kind === 'running')
+                i.transport = { kind: 'paused', target: t.to, duration: t.duration / Math.max(1e-12, Math.abs(t.to - t.from)) };
+        }
+        resume(h) {
+            const i = this.get(h), t = i.transport;
+            if (t.kind === 'paused')
+                this.play(h, t.target, t.duration);
+        }
+        handover(outgoing, incoming, progress, contact = 1) { assert(finite(progress, contact), 'Invalid gesture'); this.seek(outgoing, Zenith.clamp(contact) * (1 - Zenith.clamp(progress))); this.seek(incoming, Zenith.clamp(progress)); }
+        evaluate(sample) {
+            this.live();
+            assert(Number.isFinite(sample.now) && sample.now >= this.clock, 'Host clock must be monotonic');
+            this.clock = sample.now;
+            this.active.forEach(i => {
+                const t = i.transport;
+                if (t.kind !== 'running')
+                    return;
+                const q = Zenith.clamp((this.clock - t.start) / t.duration);
+                i.progress = Zenith.lerp(t.from, t.to, q);
+                if (q === 1) {
+                    i.transport = { kind: 'idle' };
+                    this.emit('settled', i.handle);
+                }
+            });
+        }
+        dispatch(c) {
+            switch (c.kind) {
+                case 'seek': return this.seek(c.handle, c.progress);
+                case 'construct': return this.construct(c.handle, c.duration);
+                case 'deconstruct': return this.deconstruct(c.handle, c.duration);
+                case 'reverse': return this.reverse(c.handle, c.duration);
+                case 'pause': return this.pause(c.handle);
+                case 'resume': return this.resume(c.handle);
+                case 'release': return this.release(c.handle);
+                case 'origin': return this.setOrigin(c.handle, c.origin);
+                case 'direction': return this.setDirection(c.handle, c.direction);
+                case 'pose': return this.setPose(c.handle, c.pose);
+            }
+        }
+        resolveOrigin(shape, origin, inset = 0) { this.live(); const s = this.shapeRegistry.get(shape); assert(s, 'Unknown shape'); return resolve(compilePath(s, inset), origin); }
+        render(renderer) { this.live(); renderer.draw(this.active); }
+        snapshot(h) { const i = this.get(h); return { handle: i.handle, shape: i.shape, profile: i.profile, origin: clone(i.origin), direction: i.direction, pose: { ...i.pose }, progress: i.progress, transport: i.transport.kind }; }
+        serialize(h) { const s = this.snapshot(h); return JSON.stringify({ schema: 'zenith.instance/1', shape: s.shape, profile: s.profile, origin: s.origin, direction: s.direction, pose: s.pose, progress: s.progress }); }
+        restore(serialized) { const s = JSON.parse(serialized); assert(s.schema === 'zenith.instance/1', 'Unsupported schema'); return this.acquire(s); }
+        diagnostics() { let geometryBytes = 0; this.assets.forEach(a => a.layers.forEach(l => { geometryBytes += l.geometry.vertices.byteLength + l.geometry.indices.byteLength; })); return { capacity: this.capacity, active: this.active.length, compiled: this.assets.size, geometryBytes, running: this.active.filter(i => i.transport.kind === 'running').length }; }
+        dispose() {
+            if (this.lifecycle === 'disposed')
+                return;
+            this.active.length = 0;
+            this.slots.fill(undefined);
+            this.free.length = 0;
+            this.listeners.clear();
+            this.assets.clear();
+            this.shapeRegistry.clear();
+            this.profileRegistry.clear();
+            this.lifecycle = 'disposed';
+        }
+    }
+    Zenith.Engine = Engine;
+    // #endregion
+    // #region Default reusable industrial profile
+    Zenith.industrial = { layers: [
+            { id: 'halo', kind: 'halo', inset: 0, width: 28, depth: 0, color: [1, .015, .045, .44], metal: 0, emission: 1, interval: [.18, 1] },
+            { id: 'rail', kind: 'solid', inset: 0, width: 9, depth: 5, color: [.73, .76, .80, 1], metal: .95, emission: 0, interval: [0, .78] },
+            { id: 'rim', kind: 'solid', inset: -2.7, width: 1.5, depth: 5.6, color: [.92, .94, .96, 1], metal: .6, emission: .15, interval: [.07, .86] },
+            { id: 'channel', kind: 'solid', inset: 7, width: 7, depth: 3, color: [.26, .008, .014, 1], metal: .25, emission: .05, interval: [.08, .90] },
+            { id: 'red', kind: 'solid', inset: 7, width: 2.8, depth: 4.4, color: [1, .014, .035, 1], metal: .05, emission: 1.3, interval: [.20, 1] },
+            { id: 'white', kind: 'solid', inset: 8.8, width: .85, depth: 4.9, color: [1, .93, .94, 1], metal: 0, emission: 1.1, interval: [.23, 1] }
+        ] };
+    // #endregion
+})(Zenith || (Zenith = {}));
+
+"use strict";
+var Zenith;
+(function (Zenith) {
+    // #region GPU renderer — shared immutable meshes, instanced dynamic parameters
+    const vertex = `#version 300 es
+    precision highp float;
+    layout(location=0) in vec3 position;
+    layout(location=1) in vec3 normal;
+    layout(location=2) in vec2 arcRadial;
+    layout(location=3) in vec4 pose;
+    layout(location=4) in vec4 motion;
+    uniform vec2 viewport;
+    out vec3 n;
+    out vec2 uv;
+    flat out vec4 m;
+    void main(){float c=cos(pose.w),s=sin(pose.w);vec3 p=position*pose.z;
+    vec3 q=vec3(p.x,c*p.y-s*p.z,s*p.y+c*p.z);
+    vec2 xy=q.xy+pose.xy;
+    gl_Position=vec4(xy.x/viewport.x*2.-1.,1.-xy.y/viewport.y*2.,-q.z/2048.,1.);
+    n=vec3(normal.x,c*normal.y-s*normal.z,s*normal.y+c*normal.z);uv=arcRadial;m=motion;}`;
+    const fragment = `#version 300 es
+    precision highp float;
+    in vec3 n;in vec2 uv;flat in vec4 m;
+    uniform vec4 color;uniform vec4 material;out vec4 frag;
+    void main(){float o=m.x,p=m.y,dir=m.z,closed=m.w;
+      float cw=uv.x-o,ccw=o-uv.x;
+      float d;
+      if(closed>.5){cw=fract(cw+1.);ccw=fract(ccw+1.);d=dir<.5?cw:dir<1.5?ccw:2.*min(cw,ccw);}
+      else {d=dir<.5?(cw<0.?2.:cw/max(1e-9,1.-o)):dir<1.5?(ccw<0.?2.:ccw/max(1e-9,o)):uv.x>=o?cw/max(1e-9,1.-o):ccw/max(1e-9,o);}
+      if(p<=0.||d>p)discard;
+      if(material.z>.5){float a=exp(-5.5*uv.y*uv.y)*color.a;frag=vec4(color.rgb,a);return;}
+      vec3 N=normalize(n),L=normalize(vec3(-.45,-.65,1.)),V=vec3(0.,0.,1.);
+      float diff=max(0.,dot(N,L)),spec=pow(max(0.,dot(N,normalize(L+V))),24.);
+      float strip=pow(max(0.,dot(N,normalize(vec3(.72,.2,1.)))),10.);
+      vec3 base=color.rgb*(.28+.60*diff)+vec3(.92,.96,1.)*(spec*.72+strip*.3)*material.x;
+      base=mix(base,color.rgb,clamp(material.y,0.,1.));
+      frag=vec4(clamp(base,0.,1.),color.a);}`;
+    const directionCode = { cw: 0, ccw: 1, both: 2 };
+    class WebGLRenderer {
+        canvas;
+        capacity;
+        meshLimit;
+        gl;
+        program;
+        scratch;
+        cache = new Map();
+        batches = new Map();
+        width = 1;
+        height = 1;
+        calls = 0;
+        staticBytes = 0;
+        dynamicBytes = 0;
+        uniforms;
+        constructor(canvas, capacity = 32, meshLimit = 1024) {
+            this.canvas = canvas;
+            this.capacity = capacity;
+            this.meshLimit = meshLimit;
+            const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false, depth: true });
+            if (!gl)
+                throw Error('WebGL2 unavailable');
+            this.gl = gl;
+            this.scratch = new Float32Array(capacity * 8);
+            const compile = (type, source) => {
+                const s = gl.createShader(type);
+                gl.shaderSource(s, source);
+                gl.compileShader(s);
+                if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+                    throw Error(gl.getShaderInfoLog(s) ?? 'Shader compile');
+                return s;
+            };
+            const vs = compile(gl.VERTEX_SHADER, vertex), fs = compile(gl.FRAGMENT_SHADER, fragment), p = gl.createProgram();
+            gl.attachShader(p, vs);
+            gl.attachShader(p, fs);
+            gl.linkProgram(p);
+            gl.deleteShader(vs);
+            gl.deleteShader(fs);
+            if (!gl.getProgramParameter(p, gl.LINK_STATUS))
+                throw Error(gl.getProgramInfoLog(p) ?? 'Shader link');
+            this.program = p;
+            this.uniforms = Object.fromEntries(['viewport', 'color', 'material'].map(k => [k, gl.getUniformLocation(p, k)]));
+            gl.enable(gl.DEPTH_TEST);
+            gl.depthFunc(gl.LEQUAL);
+            gl.enable(gl.BLEND);
+            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
+        acquire(g) {
+            const hit = this.cache.get(g);
+            if (hit)
+                return hit;
+            if (this.cache.size >= this.meshLimit)
+                throw Error('GPU geometry budget exhausted');
+            const gl = this.gl, vao = gl.createVertexArray(), vertex = gl.createBuffer(), index = gl.createBuffer(), instances = gl.createBuffer(), shadow = new Float32Array(this.scratch.length);
+            gl.bindVertexArray(vao);
+            gl.bindBuffer(gl.ARRAY_BUFFER, vertex);
+            gl.bufferData(gl.ARRAY_BUFFER, g.vertices, gl.STATIC_DRAW);
+            [3, 3, 2].forEach((n, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 32, [0, 12, 24][i]); });
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index);
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.indices, gl.STATIC_DRAW);
+            gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+            gl.bufferData(gl.ARRAY_BUFFER, shadow.byteLength, gl.DYNAMIC_DRAW);
+            [3, 4].forEach((loc, i) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 32, i * 16); gl.vertexAttribDivisor(loc, 1); });
+            gl.bindVertexArray(null);
+            const a = { vao, vertex, index, instances, shadow, count: g.indices.length };
+            this.cache.set(g, a);
+            this.staticBytes += g.vertices.byteLength + g.indices.byteLength;
+            return a;
+        }
+        resize(w, h, dpr) {
+            this.width = Math.max(1, w);
+            this.height = Math.max(1, h);
+            const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+            if (this.canvas.width !== cw || this.canvas.height !== ch) {
+                this.canvas.width = cw;
+                this.canvas.height = ch;
+            }
+            this.gl.viewport(0, 0, cw, ch);
+        }
+        draw(instances) {
+            const gl = this.gl;
+            this.calls = 0;
+            this.dynamicBytes = 0;
+            this.batches.forEach(b => b.length = 0);
+            instances.forEach(i => {
+                let b = this.batches.get(i.asset);
+                if (!b) {
+                    b = [];
+                    this.batches.set(i.asset, b);
+                }
+                b.push(i);
+            });
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            gl.useProgram(this.program);
+            gl.uniform2f(this.uniforms.viewport, this.width, this.height);
+            this.batches.forEach((batch, asset) => {
+                if (!batch.length)
+                    return;
+                asset.layers.forEach((layer, k) => {
+                    let n = 0;
+                    batch.forEach(i => {
+                        const p = Zenith.layerProgress(i.progress, layer.spec);
+                        if (p <= 0)
+                            return;
+                        if (n >= this.capacity)
+                            throw Error('Instance buffer capacity exceeded');
+                        const q = n++ * 8;
+                        this.scratch[q] = i.pose.x;
+                        this.scratch[q + 1] = i.pose.y;
+                        this.scratch[q + 2] = i.pose.scale;
+                        this.scratch[q + 3] = i.pose.tilt;
+                        this.scratch[q + 4] = i.origins[k];
+                        this.scratch[q + 5] = p;
+                        this.scratch[q + 6] = directionCode[i.direction];
+                        this.scratch[q + 7] = Number(layer.geometry.path.closed);
+                    });
+                    if (!n)
+                        return;
+                    const a = this.acquire(layer.geometry);
+                    gl.bindVertexArray(a.vao);
+                    gl.bindBuffer(gl.ARRAY_BUFFER, a.instances);
+                    let first = n * 8, last = -1;
+                    for (let j = 0; j < n * 8; j++) {
+                        const v = this.scratch[j];
+                        if (a.shadow[j] !== v) {
+                            a.shadow[j] = v;
+                            first = Math.min(first, j);
+                            last = j;
+                        }
+                    }
+                    if (last >= first) {
+                        const count = last - first + 1;
+                        gl.bufferSubData(gl.ARRAY_BUFFER, first * 4, a.shadow, first, count);
+                        this.dynamicBytes += count * 4;
+                    }
+                    const l = layer.spec;
+                    gl.uniform4f(this.uniforms.color, ...l.color);
+                    gl.uniform4f(this.uniforms.material, l.metal, l.emission, Number(l.kind === 'halo'), 0);
+                    gl.depthMask(l.kind !== 'halo');
+                    gl.drawElementsInstanced(gl.TRIANGLES, a.count, gl.UNSIGNED_INT, 0, n);
+                    this.calls++;
+                });
+            });
+            gl.depthMask(true);
+            gl.bindVertexArray(null);
+        }
+        diagnostics() { return { backend: 'WebGL2 / instanced extrusion', drawCalls: this.calls, staticUploadBytes: this.staticBytes, dynamicUploadBytes: this.dynamicBytes, gpuMeshes: this.cache.size, glError: this.gl.getError() }; }
+        dispose() { const gl = this.gl; this.cache.forEach(a => { gl.deleteVertexArray(a.vao); gl.deleteBuffer(a.vertex); gl.deleteBuffer(a.index); gl.deleteBuffer(a.instances); }); this.cache.clear(); this.batches.clear(); gl.deleteProgram(this.program); }
+    }
+    Zenith.WebGLRenderer = WebGLRenderer;
+    // #endregion
+    // #region SVG compatibility backend — same compiled path and interval contract
+    const NS = 'http://www.w3.org/2000/svg';
+    let nextFilterId = 0;
+    function pathData(path, o, d, p, offset = 0) {
+        // Points are created only for fallback path publication, not GPU rendering.
+        const point = (s) => {
+            const q = Zenith.pointAt(path, s);
+            if (offset === 0)
+                return q;
+            const a = Zenith.pointAt(path, s - 1e-5), b = Zenith.pointAt(path, s + 1e-5), dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+            return [q[0] - dy / l * offset, q[1] + dx / l * offset];
+        };
+        return Zenith.intervals(path, o, d, p).map(([start, end], i) => {
+            const a = point(start), b = point(end);
+            let str = i === 0 ? `M${a[0].toFixed(3)} ${a[1].toFixed(3)}` : '';
+            for (let j = 1; j < path.arc.length - 1; j++) {
+                const v = path.arc[j];
+                if (v > start && v < end) {
+                    const q = point(v);
+                    str += `L${q[0].toFixed(3)} ${q[1].toFixed(3)}`;
+                }
+            }
+            return str + `L${b[0].toFixed(3)} ${b[1].toFixed(3)}` + (p === 1 && path.closed ? 'Z' : '');
+        }).join('');
+    }
+    Zenith.pathData = pathData;
+    class SVGRenderer {
+        svg;
+        groups = new Map();
+        calls = 0;
+        filter;
+        haloId;
+        constructor(svg) {
+            this.svg = svg;
+            this.haloId = `zenith-halo-${++nextFilterId}`;
+            const defs = document.createElementNS(NS, 'defs'), filter = document.createElementNS(NS, 'filter'), blur = document.createElementNS(NS, 'feGaussianBlur');
+            filter.id = this.haloId;
+            filter.setAttribute('x', '-50%');
+            filter.setAttribute('y', '-50%');
+            filter.setAttribute('width', '200%');
+            filter.setAttribute('height', '200%');
+            blur.setAttribute('stdDeviation', '4');
+            filter.append(blur);
+            defs.append(filter);
+            svg.append(defs);
+            this.filter = defs;
+        }
+        resize(w, h, _dpr) { this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`); }
+        draw(instances) {
+            const used = new Set();
+            this.calls = 0;
+            instances.forEach(i => {
+                const key = `${i.handle.slot}:${i.handle.generation}`;
+                used.add(key);
+                let item = this.groups.get(key);
+                if (item?.asset !== i.asset) {
+                    item?.group.remove();
+                    const group = document.createElementNS(NS, 'g');
+                    const paths = i.asset.layers.map(l => { const path = document.createElementNS(NS, 'path'), s = l.spec, c = s.color; Object.entries({ fill: 'none', stroke: `rgb(${c.slice(0, 3).map(v => Math.round(v * 255)).join(',')})`, 'stroke-opacity': s.kind === 'halo' ? c[3] : c[3], filter: s.kind === 'halo' ? `url(#${this.haloId})` : 'none', 'stroke-width': s.width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }).forEach(([k, v]) => path.setAttribute(k, String(v))); group.append(path); return path; });
+                    item = { group, paths, asset: i.asset };
+                    this.groups.set(key, item);
+                    this.svg.append(group);
+                }
+                const { x, y, scale, tilt } = i.pose;
+                item.group.setAttribute('transform', `translate(${x} ${y}) scale(${scale} ${scale * Math.cos(tilt)})`);
+                item.paths.forEach((p, k) => { const l = i.asset.layers[k], v = Zenith.layerProgress(i.progress, l.spec); p.setAttribute('d', pathData(l.geometry.path, i.origins[k], i.direction, v)); this.calls += Number(v > 0); });
+            });
+            this.groups.forEach((g, k) => {
+                if (!used.has(k)) {
+                    g.group.remove();
+                    this.groups.delete(k);
+                }
+            });
+        }
+        diagnostics() { return { backend: 'SVG / compatibility', drawCalls: this.calls, staticUploadBytes: 0, dynamicUploadBytes: 0, gpuMeshes: 0 }; }
+        dispose() { this.groups.forEach(g => g.group.remove()); this.groups.clear(); this.filter.remove(); }
+    }
+    Zenith.SVGRenderer = SVGRenderer;
+    // #endregion
+})(Zenith || (Zenith = {}));
+
+"use strict";
+/** ZENITH responsive adapter: exact analytic rounded perimeter, no tessellation or texture rebuild. */
+var Zenith;
+(function (Zenith) {
+    const unit = (n) => Math.max(0, Math.min(1, n));
+    const wrap = (n, l) => ((n % l) + l) % l;
+    // #region Analytic perimeter API
+    function roundedTrace(rect, inset, origin, direction, progress) {
+        const p = unit(progress);
+        if (!p)
+            return '';
+        const x = rect.x + inset, y = rect.y + inset, w = Math.max(.01, rect.width - 2 * inset), h = Math.max(.01, rect.height - 2 * inset), r = Math.max(.001, Math.min(rect.radius - inset, w / 2, h / 2));
+        const a = Math.max(0, w - 2 * r), b = Math.max(0, h - 2 * r), c = Math.PI * r / 2, L = 2 * a + 2 * b + 4 * c;
+        const lengths = [a, c, b, c, a, c, b, c], starts = [0, a, a + c, a + c + b, a + 2 * c + b, 2 * a + 2 * c + b, 2 * a + 3 * c + b, 2 * a + 3 * c + 2 * b];
+        const centers = [[x + r, y], [x + w - r, y + r], [x + w, y + r], [x + w - r, y + h - r], [x + w - r, y + h], [x + r, y + h - r], [x, y + h - r], [x + r, y + r]];
+        const point = (i, t) => { const [u, v] = centers[i]; switch (i) {
+            case 0: return [u + a * t, v];
+            case 2: return [u, v + b * t];
+            case 4: return [u - a * t, v];
+            case 6: return [u, v - b * t];
+            default: {
+                const q = (i - 3) * Math.PI / 4 + t * Math.PI / 2;
+                return [u + r * Math.cos(q), v + r * Math.sin(q)];
+            }
+        } };
+        const anchor = { 'top-left': L - c / 2, 'top-right': a + c / 2, 'bottom-right': a + b + 1.5 * c, 'bottom-left': 2 * a + b + 2.5 * c, 'top-center': a / 2, 'right-center': a + c + b / 2, 'bottom-center': a + b + 2 * c + a / 2, 'left-center': 2 * a + 3 * c + b * 1.5 };
+        const at = (s) => { let i = 7; while (i > 0 && starts[i] > s)
+            i--; return { i, t: lengths[i] > 0 ? (s - starts[i]) / lengths[i] : 0 }; };
+        const originDistance = () => { switch (origin.kind) {
+            case 'anchor': return anchor[origin.name];
+            case 'arc': return wrap(origin.position, 1) * L;
+            case 'point': {
+                const local = { kind: 'rounded-rectangle', width: w, height: h, radius: r };
+                return Zenith.resolve(Zenith.compilePath(local), { kind: 'point', position: [origin.position[0] - x - w / 2, origin.position[1] - y - h / 2] }) * L;
+            }
+        } };
+        const s = wrap(originDistance() - (direction === 'ccw' ? p * L : direction === 'both' ? p * L / 2 : 0), L);
+        let { i, t } = at(s), remaining = p * L;
+        const xy = (q) => `${q[0].toFixed(3)} ${q[1].toFixed(3)}`;
+        let d = 'M' + xy(point(i, t));
+        for (let k = 0; k < 10 && remaining > 1e-7; k++) {
+            const step = Math.min(remaining, lengths[i] * (1 - t));
+            if (step > 1e-9) {
+                const end = Math.min(1, t + step / lengths[i]);
+                d += (i % 2 ? ` A${r.toFixed(3)} ${r.toFixed(3)} 0 0 1 ` : ' L') + xy(point(i, end));
+                remaining -= step;
+            }
+            i = (i + 1) % 8;
+            t = 0;
+        }
+        return d + (p === 1 ? ' Z' : '');
+    }
+    Zenith.roundedTrace = roundedTrace;
+    // #endregion
+    let uid = 0;
+    /** Host-owned persistent SVG layer compositor. Can be consumed by any application. */
+    class ResponsiveFrame {
+        svg;
+        profile;
+        group;
+        paths;
+        defs;
+        halo;
+        key = '';
+        constructor(svg, profile = Zenith.industrial) {
+            this.svg = svg;
+            this.profile = profile;
+            const ns = 'http://www.w3.org/2000/svg';
+            this.defs = document.createElementNS(ns, 'defs');
+            this.halo = 'zenith-responsive-' + (++uid);
+            const filter = document.createElementNS(ns, 'filter'), blur = document.createElementNS(ns, 'feGaussianBlur');
+            filter.id = this.halo;
+            filter.setAttribute('x', '-30%');
+            filter.setAttribute('y', '-30%');
+            filter.setAttribute('width', '160%');
+            filter.setAttribute('height', '160%');
+            blur.setAttribute('stdDeviation', '4');
+            filter.append(blur);
+            this.defs.append(filter);
+            svg.append(this.defs);
+            this.group = document.createElementNS(ns, 'g');
+            this.paths = profile.layers.map(l => { const p = document.createElementNS(ns, 'path'); const c = l.color; p.setAttribute('fill', 'none'); p.setAttribute('stroke', `rgb(${c.slice(0, 3).map(v => Math.round(v * 255)).join(',')})`); p.setAttribute('stroke-opacity', String(c[3])); p.setAttribute('stroke-width', String(l.width)); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round'); if (l.kind === 'halo')
+                p.setAttribute('filter', `url(#${this.halo})`); this.group.append(p); return p; });
+            svg.append(this.group);
+        }
+        render(rect, origin, direction, progress) { const key = JSON.stringify([rect, origin, direction, progress]); if (key === this.key)
+            return; this.key = key; this.group.style.display = progress > 0 ? '' : 'none'; if (progress <= 0)
+            return; this.paths.forEach((p, i) => { const l = this.profile.layers[i]; p.setAttribute('d', roundedTrace(rect, l.inset, origin, direction, Zenith.layerProgress(progress, l))); }); }
+        dispose() { this.group.remove(); this.defs.remove(); }
+    }
+    Zenith.ResponsiveFrame = ResponsiveFrame;
+})(Zenith || (Zenith = {}));
+
+"use strict";
+/** P4.1 host-clock viewport compositor and continuous rail. No independent RAF. */
+var StrataImmersive;
+(function (StrataImmersive) {
+    StrataImmersive.defaults = Object.freeze({ origin: 'top-right', direction: 'cw', duration: 350, hold: 750 });
+    const anchors = ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'top-center', 'right-center', 'bottom-center', 'left-center'];
+    function settings() { try {
+        const x = JSON.parse(localStorage.getItem('strata.zenith.presentation.v1') ?? 'null');
+        if (x && anchors.includes(x.origin) && ['cw', 'ccw', 'both'].includes(x.direction) && Number.isFinite(x.duration) && Number.isFinite(x.hold))
+            return { origin: x.origin, direction: x.direction, duration: Math.max(80, Math.min(2000, x.duration)), hold: Math.max(0, Math.min(3000, x.hold)) };
+    }
+    catch { } return { ...StrataImmersive.defaults }; }
+    StrataImmersive.settings = settings;
+    function publish(s) { localStorage.setItem('strata.zenith.presentation.v1', JSON.stringify(s)); }
+    StrataImmersive.publish = publish;
+    StrataImmersive.clamp = (x) => Math.max(0, Math.min(1, x));
+    const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
+    const mix = (a, b, p) => a + (b - a) * p;
+    const ease = StrataSpatial.smooth;
+    class Compositor {
+        shell;
+        stage;
+        slot;
+        scene;
+        preview;
+        overlay;
+        host;
+        lookup;
+        commit;
+        previewMotion;
+        beginMotion;
+        view = { kind: 'contained' };
+        rail = { kind: 'idle' };
+        hint = { kind: 'idle' };
+        hintProgress = 0;
+        last = 0;
+        out = 0;
+        incoming = 0;
+        fraction = 0;
+        sign = 1;
+        currentBox;
+        radius = 9;
+        level = 0;
+        cfg = settings();
+        chromeUntil = 0;
+        headerUntil = 0;
+        header = 'hidden';
+        chromeDragBase;
+        publishedGeometry = '';
+        publishedViewBox = '';
+        occupancyKey = '';
+        occupancy = { top: 0, bottom: 0 };
+        narrativeSize = 0;
+        narrativeObserver;
+        previewSign = 0;
+        publishedFraction = -1;
+        publishedSign = 0;
+        shared = 'local';
+        outgoingOverlay;
+        snapshot;
+        a;
+        b;
+        constructor(shell, stage, slot, scene, preview, overlay, host, lookup, commit, previewMotion, beginMotion) {
+            this.shell = shell;
+            this.stage = stage;
+            this.slot = slot;
+            this.scene = scene;
+            this.preview = preview;
+            this.overlay = overlay;
+            this.host = host;
+            this.lookup = lookup;
+            this.commit = commit;
+            this.previewMotion = previewMotion;
+            this.beginMotion = beginMotion;
+            this.a = new Zenith.ResponsiveFrame(overlay);
+            this.outgoingOverlay = preview.querySelector('svg');
+            this.snapshot = preview.querySelector('canvas');
+            this.b = new Zenith.ResponsiveFrame(this.outgoingOverlay);
+            this.narrativeObserver = new ResizeObserver(entries => { this.narrativeSize = Math.ceil(entries[0].contentRect.height / 8) * 8; this.host(); });
+            this.narrativeObserver.observe(this.stage.querySelector('#prImmCopy'));
+        }
+        // #region Shared, unclipped product surface ownership
+        sharedSurface(mode) {
+            if (this.shared === mode)
+                return;
+            this.shared = mode;
+            this.stage.dataset.transferSpace = mode;
+            const canvas = document.getElementById('prCanvas'), guides = document.getElementById('prAnnotations');
+            const actions = { transfer: () => { this.stage.append(canvas, guides); }, local: () => { this.scene.prepend(canvas); this.scene.insertBefore(guides, this.overlay); } };
+            actions[mode]();
+        }
+        transferSample(from, to) { return StrataTransfer.sample(this.fraction, this.sign, Math.max(1, this.stage.clientWidth), Math.max(1, this.stage.clientHeight), from, to); }
+        // #endregion
+        get reduced() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
+        target() { return box(this.shell); }
+        time() { return Math.max(this.last, performance.now()); }
+        active() { return this.view.kind === 'moving' || this.rail.kind !== 'idle' || this.chromeUntil > this.last || this.headerUntil > this.last || this.hint.kind !== 'idle'; }
+        // #region P4.5 occupancy envelope: reserve the maximum border/glass footprint,
+        // not the instantaneous stroke length. Never shrink the live rendering surface.
+        layoutInsets(h) {
+            const w = this.stage.clientWidth, full = this.level > .99, edge = Math.round(Math.min(48, Math.max(32, Math.min(w, h) * .09))), top = full ? 58 : Math.round(18 * this.level), key = [w, h, top, full ? edge : 0, full ? this.narrativeSize : 0].join('|');
+            if (key === this.occupancyKey)
+                return this.occupancy;
+            this.occupancyKey = key;
+            const left = w <= 480 ? 36 : 48, narrativeWidth = Math.max(0, Math.min(w <= 480 ? (w - 84) * .45 : w * .38, (w - 112) * .45, 420)), obstacles = [[0, 0, w, 54], [0, h / 2 - 25, 46, h / 2 + 25], [w - 46, h / 2 - 25, w, h / 2 + 25], [left - 4, 58, left + narrativeWidth + 4, 66 + this.narrativeSize]];
+            this.occupancy = full ? { top, bottom: edge, left: edge, right: edge, obstacles } : { top, bottom: 0 };
+            return this.occupancy;
+        }
+        contactHint(command) {
+            const t = this.time(), actions = { begin: () => { this.hint = { kind: 'pending', start: t }; }, cancel: () => { this.hint = { kind: 'retiring', start: t, from: this.hintProgress }; }, tap: () => { this.out = Math.max(this.out, this.hintProgress); this.hint = { kind: 'idle' }; this.hintProgress = 0; this.pulse(); } };
+            actions[command]();
+            this.host();
+        }
+        chrome(command) { this.header = command === 'show' ? 'visible' : 'hidden'; this.headerUntil = command === 'show' ? this.time() + 6000 : 0; this.chromeDragBase = undefined; this.shell.style.removeProperty('--pr-header-drag'); this.shell.dataset.immersiveHeader = this.header; this.host(); }
+        chromeDrag(dy) { this.chromeDragBase ??= this.header === 'visible' ? 1 : 0; const p = StrataImmersive.clamp(this.chromeDragBase + dy / 80); this.shell.style.setProperty('--pr-header-drag', String(p)); this.shell.dataset.immersiveHeader = 'drag'; this.headerUntil = 0; this.host(); }
+        // #endregion
+        immersion() { return this.level; }
+        reload() { this.cfg = settings(); }
+        reveal() { this.chromeUntil = this.time() + 3000; this.shell.dataset.immersiveChrome = 'visible'; this.shell.querySelector('#prEdgeNav').dataset.chrome = 'visible'; this.host(); }
+        request(full) { const t = this.time(), from = box(this.stage); this.chrome('hide'); this.shell.dataset.expansion = full ? 'expanding' : 'restoring'; const to = full ? this.target() : box(this.slot); this.view = { kind: 'moving', from, to, start: t, duration: this.reduced ? 0 : 850, destination: full ? 'full' : 'contained', fromRadius: this.radius, toRadius: full ? 0 : 9, fromLevel: this.level, toLevel: full ? 1 : 0 }; this.shell.dataset.expansion = full ? 'expanding' : 'restoring'; this.chromeUntil = t + 3000; this.shell.dataset.immersiveChrome = 'visible'; this.shell.querySelector('#prEdgeNav').dataset.chrome = 'visible'; this.host(); }
+        reset() { this.hint = { kind: 'idle' }; this.hintProgress = 0; this.chrome('hide'); this.sharedSurface('local'); this.view = { kind: 'contained' }; this.rail = { kind: 'idle' }; this.fraction = this.out = this.incoming = this.level = 0; this.chromeUntil = 0; this.shell.dataset.immersiveChrome = 'hidden'; this.shell.querySelector('#prEdgeNav').dataset.chrome = 'hidden'; this.stage.removeAttribute('style'); this.scene.style.transform = ''; this.scene.style.borderRadius = ''; this.scene.style.boxShadow = ''; this.preview.hidden = true; this.publishedFraction = -1; this.publishedSign = 0; this.publishedGeometry = ''; this.shell.dataset.expansion = 'contained'; this.a.render({ x: 0, y: 0, width: 1, height: 1, radius: 1 }, { kind: 'anchor', name: this.cfg.origin }, this.cfg.direction, 0); this.b.render({ x: 0, y: 0, width: 1, height: 1, radius: 1 }, { kind: 'anchor', name: this.cfg.origin }, this.cfg.direction, 0); }
+        resize() { if (this.view.kind === 'full')
+            this.place(this.target(), 0);
+        else if (this.view.kind === 'moving') {
+            const v = this.view;
+            this.view = { ...v, from: box(this.stage), to: v.destination === 'full' ? this.target() : box(this.slot), fromRadius: this.radius, fromLevel: this.level, start: this.time(), duration: this.reduced ? 0 : Math.max(0, v.duration - (this.time() - v.start)) };
+        } this.host(); }
+        contact() {
+            const mode = this.beginMotion(), capture = document.getElementById('prCanvas'), fallback = this.preview.querySelector('img');
+            // Actual mesh transfers never need an outgoing raster capture.
+            const captures = { live: () => { fallback.hidden = true; this.snapshot.hidden = true; }, snapshot: () => { const ctx = this.snapshot.getContext('2d'); this.snapshot.width = Math.max(1, capture.width); this.snapshot.height = Math.max(1, capture.height); ctx?.drawImage(capture, 0, 0); const activeImage = Array.from(this.scene.querySelectorAll('img')).find(e => !e.hidden); fallback.hidden = !activeImage; this.snapshot.hidden = !!activeImage; fallback.src = activeImage?.src ?? ''; } };
+            captures[mode]();
+            this.out = Math.max(this.out, this.hintProgress);
+            this.hint = { kind: 'idle' };
+            this.hintProgress = 0;
+            this.publishedFraction = -1;
+            this.publishedSign = 0;
+            const offset = this.sign * this.fraction;
+            this.rail = { kind: 'contact', start: this.time(), from: StrataImmersive.clamp(this.out / Math.max(.01, 1 - this.fraction)), offset };
+            this.reveal();
+        }
+        drag(delta) { if (this.rail.kind !== 'contact' && this.rail.kind !== 'drag')
+            return; const g = this.rail, value = g.offset + delta, sign = Math.sign(value) || this.sign, preview = this.lookup(sign), p = preview ? StrataImmersive.clamp(Math.abs(value)) : 0; this.rail = { kind: 'drag', start: g.start, from: g.from, offset: g.offset, p, sign }; this.host(); }
+        release(delta) { if (this.rail.kind !== 'contact' && this.rail.kind !== 'drag')
+            return; const g = this.rail, p = g.kind === 'drag' ? g.p : Math.abs(g.offset), sign = g.kind === 'drag' ? g.sign : Math.sign(g.offset) || (delta || 1); const target = delta === sign && this.lookup(sign) ? 1 : 0; this.rail = { kind: 'settle', start: this.time(), duration: this.reduced ? 0 : 240, from: p, to: target, sign, out: this.out, incoming: this.incoming, commit: target ? delta : 0 }; this.host(); }
+        pulse() { if (this.rail.kind === 'idle' || this.rail.kind === 'retire') {
+            this.rail = { kind: 'hold', start: this.time(), from: this.out };
+            this.host();
+        } this.reveal(); }
+        place(b, r) { this.currentBox = b; this.radius = r; Object.assign(this.stage.style, { position: 'fixed', left: `${b.x}px`, top: `${b.y}px`, width: `${b.width}px`, height: `${b.height}px`, borderRadius: `${r}px`, zIndex: '12', margin: '0' }); }
+        sample(t) {
+            this.last = Math.max(this.last, t);
+            const v = this.view;
+            let expansionStroke = 0, changed = false;
+            if (v.kind === 'moving') {
+                const p = v.duration ? StrataImmersive.clamp((t - v.start) / v.duration) : 1, q = ease(p);
+                const b = { x: mix(v.from.x, v.to.x, q), y: mix(v.from.y, v.to.y, q), width: mix(v.from.width, v.to.width, q), height: mix(v.from.height, v.to.height, q) };
+                this.level = mix(v.fromLevel, v.toLevel, q);
+                this.place(b, mix(v.fromRadius, v.toRadius, q) + Math.sin(Math.PI * q) * 12);
+                expansionStroke = Math.min(1, p * 5, (1 - p) * 4);
+                changed = true;
+                if (p === 1) {
+                    this.view = { kind: v.destination };
+                    this.shell.dataset.expansion = v.destination;
+                    if (v.destination === 'contained') {
+                        this.stage.removeAttribute('style');
+                        this.radius = 9;
+                    }
+                    else
+                        this.place(this.target(), 0);
+                }
+            }
+            const hint = this.hint;
+            switch (hint.kind) {
+                case 'idle':
+                    this.hintProgress = 0;
+                    break;
+                case 'pending':
+                    this.hintProgress = ease(StrataImmersive.clamp((t - hint.start - 100) / this.cfg.duration));
+                    break;
+                case 'retiring': {
+                    const p = StrataImmersive.clamp((t - hint.start) / this.cfg.duration);
+                    this.hintProgress = hint.from * (1 - ease(p));
+                    if (p === 1)
+                        this.hint = { kind: 'idle' };
+                    break;
+                }
+            }
+            const g = this.rail, build = (start, from) => mix(from, 1, ease(this.reduced ? 1 : StrataImmersive.clamp((t - start) / this.cfg.duration)));
+            switch (g.kind) {
+                case 'idle': break;
+                case 'contact':
+                    this.fraction = Math.abs(g.offset);
+                    this.sign = Math.sign(g.offset) || this.sign;
+                    this.out = build(g.start, g.from) * (1 - this.fraction);
+                    this.incoming = this.fraction;
+                    break;
+                case 'drag':
+                    this.sign = g.sign;
+                    this.fraction = g.p;
+                    this.out = build(g.start, g.from) * (1 - g.p);
+                    this.incoming = g.p;
+                    break;
+                case 'settle': {
+                    const q = ease(g.duration ? StrataImmersive.clamp((t - g.start) / g.duration) : 1);
+                    this.sign = g.sign;
+                    this.fraction = mix(g.from, g.to, q);
+                    this.out = mix(g.out, 1 - g.to, q);
+                    this.incoming = mix(g.incoming, g.to, q);
+                    if (q === 1) {
+                        this.fraction = 0;
+                        this.previewSign = 0;
+                        this.out = 1;
+                        this.incoming = 0;
+                        this.rail = g.commit ? { kind: 'arrival', start: t } : { kind: 'hold', start: t, from: 1 };
+                        this.commit(g.commit);
+                    }
+                    break;
+                }
+                case 'arrival':
+                    this.out = 1;
+                    this.incoming = 0;
+                    if (this.reduced || t - g.start >= 220)
+                        this.rail = { kind: 'hold', start: t, from: 1 };
+                    break;
+                case 'hold':
+                    this.out = build(g.start, g.from);
+                    this.incoming = 0;
+                    if (t - g.start >= this.cfg.duration + this.cfg.hold)
+                        this.rail = { kind: 'retire', start: t, from: this.out };
+                    break;
+                case 'retire': {
+                    const q = this.reduced ? 1 : StrataImmersive.clamp((t - g.start) / this.cfg.duration);
+                    this.out = g.from * (1 - ease(q));
+                    if (q === 1)
+                        this.rail = { kind: 'idle' };
+                    break;
+                }
+            }
+            if (this.headerUntil && t >= this.headerUntil)
+                this.chrome('hide');
+            if (this.chromeUntil && t >= this.chromeUntil) {
+                this.chromeUntil = 0;
+                this.shell.dataset.immersiveChrome = 'hidden';
+                this.shell.querySelector('#prEdgeNav').dataset.chrome = 'hidden';
+            }
+            const w = this.stage.clientWidth, h = this.stage.clientHeight;
+            if (w < 1 || h < 1)
+                return changed;
+            // #region P4.2 transient perspective surfaces and live motion publication
+            const p = this.fraction, active = p > 0, card = StrataChoreography.cards(p, this.sign, w, h, this.reduced ? 'reduced' : 'full');
+            const pose = (x, y, z, yaw, roll) => `translate3d(${x}px,${y}px,${z}px) rotateY(${yaw}deg) rotateZ(${roll}deg) scale(${card.scale})`;
+            const style = (el, x, y, z, yaw, roll) => { el.style.transform = active ? pose(x, y, z, yaw, roll) : ''; el.style.borderRadius = active ? `${card.radius}px` : ''; el.style.boxShadow = active ? `${-yaw * .35}px ${card.thickness}px 0 #424348,0 ${card.thickness * 2}px ${card.thickness * 4}px #0009` : ''; };
+            const geometryKey = [w, h, p, this.sign, this.reduced].join('|');
+            if (geometryKey !== this.publishedGeometry) {
+                this.publishedGeometry = geometryKey;
+                this.stage.style.perspective = `${card.perspective}px`;
+                style(this.scene, card.incomingX, card.incomingY, card.incomingZ, card.incomingYaw, card.incomingRoll);
+                style(this.preview, card.outgoingX, card.outgoingY, card.outgoingZ, card.outgoingYaw, card.outgoingRoll);
+                this.preview.hidden = !active;
+                this.preview.style.opacity = '1';
+                this.stage.dataset.cardDepth = card.depth.toFixed(5);
+            }
+            const changedSample = p !== this.publishedFraction || this.sign !== this.publishedSign;
+            if ((g.kind === 'contact' || g.kind === 'drag' || g.kind === 'settle') && changedSample && this.rail.kind !== 'arrival' && this.rail.kind !== 'hold') {
+                this.publishedFraction = p;
+                this.publishedSign = this.sign;
+                this.previewMotion(this.sign, card.morph);
+                changed = true;
+            }
+            const viewBox = `0 0 ${w} ${h}`;
+            if (viewBox !== this.publishedViewBox) {
+                this.publishedViewBox = viewBox;
+                this.overlay.setAttribute('viewBox', viewBox);
+                this.outgoingOverlay.setAttribute('viewBox', viewBox);
+            }
+            const pad = Math.min(20, Math.max(11, Math.min(w, h) * .04)), radius = Math.min(36, Math.max(14, Math.min(w, h) * .10));
+            const r = { x: pad, y: pad, width: Math.max(1, w - 2 * pad), height: Math.max(1, h - 2 * pad), radius }, origin = { kind: 'anchor', name: this.cfg.origin };
+            this.a.render(r, origin, this.cfg.direction, Math.max(active ? this.incoming : this.out, expansionStroke, this.hintProgress));
+            this.b.render(r, origin, this.cfg.direction, active ? this.out : 0);
+            // #endregion
+            this.shell.dataset.rail = this.rail.kind;
+            this.shell.dataset.railProgress = this.fraction.toFixed(4);
+            return changed;
+        }
+    }
+    StrataImmersive.Compositor = Compositor;
+})(StrataImmersive || (StrataImmersive = {}));
+
+"use strict";
+/** RC8-P4: DOM input boundary. Pointer ownership is independent of rendering. */
+var StrataViewportInput;
+(function (StrataViewportInput) {
+    var X = StrataSpatial;
+    function attach(stage, host) {
+        const points = new Map();
+        let gesture = { kind: 'idle' };
+        let axis = 'pending';
+        const nav = document.getElementById('prEdgeNav');
+        const reveal = () => { host.reveal?.(); nav.dataset.chrome = 'visible'; };
+        const point = (e) => ({ x: e.clientX, y: e.clientY });
+        const excluded = (e) => e.target instanceof Element && !!e.target.closest('button,a,input,select,[role="button"],dialog');
+        const pair = () => Array.from(points.values()).slice(0, 2);
+        const beginPinch = () => { const [a, b] = pair(); gesture = { kind: 'pinch', distance: X.distance(a, b), center: X.center(a, b) }; };
+        // #region Pointer routing
+        stage.addEventListener('pointerdown', e => {
+            reveal();
+            if (excluded(e) || !host.available() || e.button !== 0)
+                return;
+            const p = point(e);
+            points.set(e.pointerId, p);
+            stage.setPointerCapture(e.pointerId);
+            if (points.size > 1) {
+                host.hint?.('cancel');
+                if (axis === 'vertical')
+                    host.chrome?.('hide');

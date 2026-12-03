@@ -2,7 +2,7 @@ name: STRATA cinematic entrance preview
 on:
   push:
     branches: ['feature/cinematic-entrance']
-    paths: ['modules/cinematic-entrance/**', '.github/workflows/cinematic-entrance.yml']
+    paths: ['modules/cinematic-entrance/**', 'modules/strata-integrated/**', '.github/workflows/cinematic-entrance.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -60,6 +60,8 @@ jobs:
           touch publish/.nojekyll
           cp -a modules/cinematic-entrance/dist/. publish/cinematic-entrance/
           cmp production-snapshot/index.html publish/index.html
+          python modules/strata-integrated/assemble.py publish/integrated/index.html
+          touch publish/integrated/.nojekyll
       - uses: actions/upload-artifact@v4
         with:
           name: verified-combined-site

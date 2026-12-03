@@ -1,0 +1,996 @@
+        text('prStageLabel', staticFallback ? 'Original product preview' : items[0].name);
+        lastCamera = Factory.camera(factorySeconds);
+        $('prHotspot').hidden = true;
+        invalidate();
+    }
+    function clearWelcome() { factoryLast = 0; renderer?.setPortal?.(0); welcome = undefined; $('prShell').classList.remove('pr-welcoming'); $('prWelcome').hidden = true; button('prWelcomeMotion').hidden = true; button('prFactoryOrbit').hidden = true; welcomeVoiceLast = 0; }
+    function welcomeSurface() { if (!welcome || staticFallback || !renderer)
+        return; const w = welcome; if (w.transition)
+        return B.capture(w.transition.parts, 1); const a = w.items[w.index]; return B.capture(a.kind === 'factory' ? factoryScene().visibleParts() : a.parts, a.size, 0, renderProfile === 'realism' ? 'realism' : 'canonical'); }
+    function welcomeRunning() { return !!welcome && !welcome.paused && !reducedQuery.matches && !staticFallback && !document.hidden && !dialog().open; }
+    function welcomeFrame(t) {
+        const w = welcome;
+        if (!w)
+            return;
+        const running = welcomeRunning();
+        factoryClock(t, running);
+        w.elapsed = factorySeconds * 1000;
+        if (dirty || ((running || w.returning) && t - lastDraw >= frameInterval())) {
+            dirty = false;
+            lastDraw = t;
+            const cinematic = Factory.camera(factorySeconds);
+            const q = w.returning ? D.clamp((t - w.returning.anchor) / 900) : 1;
+            const cam = w.orbit ?? (w.returning ? blendCamera(w.returning.from, cinematic, q) : cinematic);
+            if (q === 1)
+                w.returning = undefined;
+            lastCamera = cam;
+            setStage(factoryScene().evaluate(factorySeconds));
+            renderer?.draw(fitted(cam), 0, '', false, false, Factory.size, [], false);
+        }
+    }
+    function startWelcome(m) { const source = welcomeSurface(), from = lastCamera; clearWelcome(); readyIntro = false; mode = m; slides = D.playlist(m); compileAddresses(); index = 0; transport = { kind: 'ready', time: 0 }; input('prSeek').max = String(D.total(slides)); steps(); if (source && renderer && !reducedQuery.matches) {
+        silence();
+        beginBridge(source, 0, true, 2400, false, 0, 0, from);
+        factoryBridgeSource = true;
+    }
+    else {
+        arrived = false;
+        loadSlide(0);
+        start(0);
+    } }
+    const invalidate = () => { dirty = true; host.request(); };
+    const dialog = () => $('prDialog');
+    const image = (id) => assets.images[id] ?? `assets/${id}.webp`;
+    const now = () => performance.now();
+    const frameInterval = () => ['pbr-webgl2', 'three-r180'].includes($('prCanvas').dataset.renderer ?? '') ? 14 : 33;
+    const isPlaying = () => transport.kind === 'playing' || transport.kind === 'travel' || (transport.kind === 'blend' && transport.resume) || (transport.kind === 'transition' && !transport.paused);
+    // #region VOX semantic narration / shared host clock
+    let narration;
+    let voiceConsent = 'unapproved';
+    let introState = { kind: 'none' };
+    let welcomeVoiceSeconds = 0, welcomeVoiceLast = 0;
+    const welcomeCue = StrataVoxProgram.welcome;
+    function narrationEntry(s) { const prior = introState; introState = s.kind === 'product' ? (prior.kind !== 'none' && prior.product === s.id ? prior : { kind: 'pending', product: s.id }) : { kind: 'none' }; }
+    function narrationCue(s, time) {
+        const regular = StrataVoxProgram.at(s, time), first = StrataVoxProgram.compile(s)[0];
+        return s.kind === 'product' && introState.kind === 'pending' && introState.product === s.id ? first : regular;
+    }
+    function voiceTime(s, previous, candidate, t) {
+        const channel = narration;
+        if (!channel?.enabled() || railMotion.kind !== 'idle')
+            return candidate;
+        const cue = narrationCue(s, previous), regular = StrataVoxProgram.at(s, previous), forced = cue !== regular ? 'introduction' : 'normal';
+        const boundary = navigation.kind === 'demo' ? addresses[navigation.address].end : Infinity;
+        return channel.gate(previous, candidate, cue, t, forced, boundary);
+    }
+    async function exportVoice(channel) {
+        try {
+            const pack = await channel.exportPack(), url = URL.createObjectURL(new Blob([JSON.stringify(pack)], { type: 'application/json' })), a = document.createElement('a');
+            a.href = url;
+            a.download = 'STRATA-reviewed-voice-pack.json';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            text('prVoiceStatus', `Exported ${pack.entries.length} measured clips. Review audio and provider redistribution terms before publishing.`);
+        }
+        catch (e) {
+            text('prVoiceStatus', String(e));
+        }
+    }
+    function silence() { narration?.cancel(); }
+    function initializeNarration() {
+        const V = StrataVox, provider = window.speechSynthesis, channel = new V.Engine($('prVoxAudio'), provider, s => new SpeechSynthesisUtterance(s), v => text('prVoiceStatus', v), invalidate);
+        narration = channel;
+        const select = $('prVoice'), providerSelect = $('prVoiceProvider'), rate = input('prVoiceRate'), volume = input('prVoiceVolume'), captions = $('prCaptions'), timing = $('prVoiceTiming'), delivery = $('prVoiceDelivery');
+        try {
+            channel.configure(JSON.parse(localStorage.getItem('strata.vox.v1') ?? '{}'));
+        }
+        catch { /* session defaults */ }
+        const embedded = document.getElementById('strataVoxPack');
+        const installPack = (raw) => { const pack = V.validatePack(raw); channel.cancel(); channel.register(new V.BundledProvider(pack)); channel.configure({ provider: 'bundled', voice: pack.id }); providerSelect.value = 'bundled'; refresh(); save(); text('prVoiceStatus', `Voice pack: ${pack.label} (${pack.entries.length} clips)`); };
+        let discovered = [];
+        let revision = 0;
+        const refresh = () => { const p = providerSelect.value, settings = channel.settings(), items = p === 'device' ? channel.voices().map(v => ({ id: v.voiceURI, name: `${v.name} · ${v.lang}${v.localService ? ' · local' : ''}` })) : p === 'bundled' ? [{ id: settings.provider === 'bundled' ? settings.voice : '', name: 'Imported / published voice pack' }] : [...new Map([...V.profiles, ...discovered].filter(v => v.provider === p).map(v => [v.id, v])).values()]; select.replaceChildren(...(p === 'device' ? [new Option('System default', '')] : []), ...items.map(v => new Option(v.name, v.id))); select.value = items.some(v => v.id === settings.voice) ? settings.voice : items[0]?.id ?? ''; button('prVoiceDiscover').disabled = !V.online(p); };
+        providerSelect.value = channel.settings().provider;
+        rate.value = String(channel.settings().rate);
+        volume.value = String(channel.settings().volume);
+        captions.value = channel.settings().captions;
+        timing.value = channel.settings().timing ?? 'guided';
+        delivery.value = channel.settings().delivery ?? 'technical';
+        refresh();
+        provider?.addEventListener('voiceschanged', refresh);
+        const save = () => { channel.configure({ provider: providerSelect.value, voice: select.value, rate: Number(rate.value), volume: Number(volume.value), captions: captions.value === 'off' ? 'off' : 'on', timing: timing.value === 'cinematic' ? 'cinematic' : 'guided', delivery: delivery.value === 'plain' ? 'plain' : 'technical' }); try {
+            localStorage.setItem('strata.vox.v1', JSON.stringify(channel.settings()));
+        }
+        catch { /* session preference */ } invalidate(); };
+        const approve = () => { const p = channel.settings().provider; return !V.online(p) || voiceConsent === 'approved' || (window.confirm('Enable online AI-generated speech? Product scripts are sent to Puter and the selected provider. Internet and sign-in may be required; upcoming clips may be prepared in advance; usage limits or charges may apply. No API key is stored in STRATA.') && (voiceConsent = 'approved') === 'approved'); };
+        const updateSound = () => { const on = channel.enabled(); button('prSound').setAttribute('aria-pressed', String(on)); button('prSound').setAttribute('aria-label', on ? 'Disable narration' : 'Enable narration'); text('prSound', on ? 'Sound on' : 'Sound off'); button('prImmSound').setAttribute('aria-pressed', String(on)); };
+        providerSelect.onchange = () => { revision++; discovered = []; channel.setEnabled('off'); updateSound(); refresh(); save(); };
+        select.onchange = () => { channel.setEnabled('off'); updateSound(); save(); };
+        rate.onchange = save;
+        volume.onchange = save;
+        captions.onchange = save;
+        timing.onchange = save;
+        delivery.onchange = save;
+        button('prVoiceExport').onclick = () => void exportVoice(channel);
+        button('prVoiceDiscover').onclick = () => { const p = providerSelect.value, r = ++revision; if (!approve())
+            return; text('prVoiceStatus', 'Discovering provider voices…'); V.discover(p).then(items => { if (r !== revision)
+            return; discovered = items; refresh(); text('prVoiceStatus', `${items.length} provider voices discovered`); }).catch(e => { if (r === revision)
+            text('prVoiceStatus', String(e)); }); };
+        button('prVoicePreview').onclick = () => { if (approve())
+            channel.preview(); };
+        button('prVoiceResume').onclick = () => { channel.resumeAudio(); };
+        button('prSound').onclick = () => { const mode = channel.enabled() ? 'off' : 'on'; if (mode === 'on' && !approve())
+            return; channel.setEnabled(mode); updateSound(); invalidate(); };
+        input('prVoicePack').onchange = async () => { const file = input('prVoicePack').files?.[0]; if (!file)
+            return; try {
+            if (file.size > 180_000_000)
+                throw Error('Pack exceeds import budget.');
+            installPack(JSON.parse(await file.text()));
+        }
+        catch (e) {
+            text('prVoiceStatus', String(e));
+        } input('prVoicePack').value = ''; };
+        if (embedded) {
+            try {
+                const raw = JSON.parse(embedded.textContent ?? 'null');
+                if (raw)
+                    installPack(raw);
+            }
+            catch (e) {
+                text('prVoiceStatus', String(e));
+            }
+        }
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden')
+            channel.cancel(); invalidate(); });
+    }
+    function syncNarration(t) {
+        const channel = narration, s = slides[index];
+        if (!visible || !channel || !s)
+            return;
+        if (welcome) {
+            const enabled = channel.enabled(), running = enabled && !document.hidden && !dialog().open;
+            if (!enabled) {
+                welcomeVoiceSeconds = 0;
+                welcomeVoiceLast = 0;
+            }
+            if (running && welcomeVoiceLast)
+                welcomeVoiceSeconds += Math.max(0, t - welcomeVoiceLast) / 1000;
+            welcomeVoiceLast = running ? t : 0;
+            const cue = enabled && welcomeVoiceSeconds < welcomeCue.end ? welcomeCue : null;
+            channel.evaluate({ cue, time: welcomeVoiceSeconds, mode: running ? 'playing' : 'paused' });
+            const subtitle = channel.settings().captions === 'on' ? channel.subtitle() : '';
+            const caption = $('prFactoryWelcomeCaption');
+            caption.hidden = !subtitle;
+            text('prFactoryWelcomeCaption', subtitle);
+            $('prShell').dataset.vox = channel.stateName();
+            return;
+        }
+        const mode = railMotion.kind !== 'idle' || document.visibilityState === 'hidden' || transport.kind === 'inspect' || transport.kind === 'transition' || transport.kind === 'travel' || transport.kind === 'blend' ? 'suspended' : transport.kind === 'playing' ? 'playing' : 'paused';
+        const regular = StrataVoxProgram.at(s, transport.time), cue = narrationCue(s, transport.time);
+        channel.evaluate({ cue, time: cue === regular ? transport.time : cue?.start ?? 0, mode });
+        // Normal entry is considered delivered after actual playback starts; a late-phase arrival gets the whole introduction.
+        if (channel.enabled() && mode === 'playing' && introState.kind === 'pending' && cue?.phase === 'introduction' && (channel.isFinished(cue) || cue === regular && channel.subtitle()))
+            introState = { kind: 'introduced', product: s.id };
+        if (channel.enabled() && mode === 'playing' && cue) {
+            const program = StrataVoxProgram.compile(s), next = cue !== regular && regular ? regular : program[program.indexOf(cue) + 1] ?? (hasNext() ? StrataVoxProgram.compile(slides[nextIndex()])[0] : null);
+            channel.prefetch(next);
+            // Once the next phase is resident, prioritize the next product identity; no catalog-wide speculation.
+            const adjacent = hasNext() ? slides[nextIndex()] : undefined;
+            if (adjacent?.kind === 'product' && adjacent.id !== s.id)
+                channel.prefetch(StrataVoxProgram.compile(adjacent)[0]);
+        }
+        const spoken = channel.subtitle(), subtitle = channel.settings().captions === 'on' ? spoken : '', caption = $('prVoxCaption');
+        caption.hidden = !subtitle;
+        text('prVoxCaption', subtitle);
+        text('prImmCaption', subtitle || $('prCaption').textContent || '');
+        annotation?.emphasize(spoken && cue?.focus ? cue.focus : '');
+        const shell = $('prShell'), state = channel.stateName();
+        if (shell.dataset.vox !== state)
+            shell.dataset.vox = state;
+        const held = channel.holdKey();
+        if (shell.dataset.voiceHold !== held)
+            shell.dataset.voiceHold = held;
+    }
+    // #endregion
+    function cameraFor(c) { return { yaw: c.yaw, pitch: c.pitch, zoom: c.zoom, orthographic: true, panX: 0, panY: 0, rootAngle: c.turn }; }
+    function blendCamera(a, b, t) { const q = D.ease(t), mix = (x, y) => x + (y - x) * q; return { yaw: mix(a.yaw, b.yaw), pitch: mix(a.pitch, b.pitch), zoom: mix(a.zoom, b.zoom), orthographic: true, projectionBlend: mix(a.projectionBlend ?? (a.orthographic ? 0 : 1), b.projectionBlend ?? (b.orthographic ? 0 : 1)), panX: mix(a.panX, b.panX), panY: mix(a.panY, b.panY), rootAngle: mix(a.rootAngle ?? 0, b.rootAngle ?? 0) }; }
+    function fitted(c) { const v = $('prVisual'), aspect = v.clientWidth / Math.max(1, v.clientHeight); return { ...c, zoom: StrataChoreography.fit(c.zoom, aspect, compositor?.immersion() ?? 0) }; }
+    function format(t) { const n = Math.floor(Math.max(0, t)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; }
+    function modeText() { return { quick: '60-second introduction', showcase: '4-minute showcase', complete: '40 product studies', exhibition: 'Exhibition loop', single: 'Individual product story', creative: 'Creative portfolio' }[mode]; }
+    function playingUI() { const active = isPlaying(); const mini = button('prImmPlay'); mini.querySelector('span').textContent = active ? 'Ⅱ' : '▶'; mini.setAttribute('aria-label', active ? 'Pause presentation' : 'Play presentation'); button('prImmInspect').setAttribute('aria-pressed', String(transport.kind === 'inspect')); updateDemoUI(); text('prPlay', transport.kind === 'transition' && !transport.paused ? 'Ⅱ Pause' : transport.kind === 'ready' ? '▶ Start presentation' : transport.kind === 'ended' ? '▶ Replay presentation' : active ? 'Ⅱ Pause' : '▶ Resume'); button('prExplore').setAttribute('aria-pressed', String(transport.kind === 'inspect')); text('prExplore', transport.kind === 'inspect' ? 'Return to story' : 'Explore 3D'); button('prPrev').disabled = requestedSlide() === 0 && mode !== 'exhibition'; button('prNext').disabled = requestedSlide() === slides.length - 1 && mode !== 'exhibition'; }
+    function timeUI() { updateDemoUI(); const t = D.elapsed(slides, index, transport.time); input('prSeek').value = String(t); text('prClock', `${format(t)} / ${format(D.total(slides))}`); text('prSceneIndex', `${String(index + 1).padStart(2, '0')} / ${String(slides.length).padStart(2, '0')}`); }
+    function steps() { const lo = slides.length > 7 ? Math.min(Math.max(0, index - 2), slides.length - 5) : 0, hi = slides.length > 7 ? Math.min(slides.length, lo + 5) : slides.length; $('prSteps').replaceChildren(...slides.slice(lo, hi).map((s, i) => { const j = lo + i, b = document.createElement('button'); b.textContent = String(j + 1).padStart(2, '0'); b.setAttribute('aria-label', D.name(s)); b.setAttribute('aria-current', String(index === j)); b.onclick = () => { resetNavigation(); go(j, isPlaying()); }; return b; })); text('prModeLabel', modeText()); playingUI(); timeUI(); }
+    function ensureRenderer() { if (renderer || staticFallback)
+        return; const cv = $('prCanvas'); try {
+        renderer = new StrataRealism.View(cv, renderProfile);
+    }
+    catch {
+        staticFallback = true;
+        cv.hidden = true;
+        $('prStatic').hidden = false;
+    } }
+    function prepareParticles(_id) { operation = undefined; lifecycleScene = undefined; }
+    function chooseHighlight(category) { const a = assembly; if (!a)
+        return; const prefix = { media: 'media', protection: 'tile', stringers: 'rail', frames: 'stringer', trommels: 'scroll', accessories: 'wedge' }; const p = a.parts.find(x => x.id.startsWith(prefix[category])) ?? a.parts[0]; highlightId = p.id; text('prHotspotText', p.name); }
+    function updateHotspot(c, enabled) { const hot = $('prHotspot'); if (!enabled || !plan || !assembly || staticFallback) {
+        hot.hidden = true;
+        return;
+    } const piece = plan.pieces.find(p => p.parentId === highlightId); if (!piece) {
+        hot.hidden = true;
+        return;
+    } const v = R.localPoint(piece.part, ...piece.part.presentation.pivot), o = piece.part.origin, root = c.rootAngle ?? 0, xx = v[0] + o[0], yy = v[1] + o[1], z0 = v[2] + o[2], x0 = xx * Math.cos(root) - yy * Math.sin(root), y0 = xx * Math.sin(root) + yy * Math.cos(root), x = x0 * Math.cos(c.yaw) - z0 * Math.sin(c.yaw), z = x0 * Math.sin(c.yaw) + z0 * Math.cos(c.yaw), y = y0 * Math.cos(c.pitch) - z * Math.sin(c.pitch), vport = $('prVisual'), w = vport.clientWidth, h = vport.clientHeight, scale = c.zoom * 1.75 / assembly.size; const sx = w / 2 + x * scale * h / 2, sy = h / 2 - y * scale * h / 2; hot.style.left = `${Math.max(14, Math.min(w * .59, sx))}px`; hot.style.top = `${Math.max(45, Math.min(h - 72, sy))}px`; hot.hidden = false; }
+    function loadSlide(j) { compositor?.sharedSurface('local'); informationCache = undefined; narrativePlan = undefined; clearMaterial(); bridgeParticles = []; bridgeDrain = undefined; renderer?.setPortal?.(0); clearAnnotations(); displayedParts = undefined; manufacturing = undefined; bridge = undefined; bridgeEffects = undefined; delete $('prCanvas').dataset.transition; index = j; lastPhase = -1; lastCopy = ''; lastDraw = -Infinity; const s = slides[j]; narrationEntry(s); const cv = $('prCanvas'); $('prHotspot').hidden = true; button('prExplore').hidden = !D.geometric(s) || staticFallback; $('prOfficial').hidden = s.kind !== 'product'; $('prPDF').hidden = s.kind !== 'creative'; $('prPortfolio').hidden = s.kind !== 'creative'; button('prShare').hidden = s.kind !== 'product'; text('prShare', 'Copy product link'); $('prCreativeImage').hidden = s.kind !== 'creative'; if (s.kind === 'creative') {
+        assembly = undefined;
+        plan = undefined;
+        renderer?.setParts([]);
+        cv.hidden = true;
+        $('prStatic').hidden = true;
+        text('prSceneTag', 'CREATIVE PRODUCTION');
+        text('prStageLabel', 'Original geometry-derived publication');
+    }
+    else if (s.kind === 'factory') {
+        assembly = undefined;
+        plan = undefined;
+        operation = undefined;
+        lifecycleScene = undefined;
+        ensureRenderer();
+        setStage(factoryScene().evaluate(factorySeconds));
+        cv.hidden = staticFallback;
+        $('prStatic').hidden = !staticFallback;
+        if (staticFallback)
+            $('prStatic').src = image('poly-dmax');
+        text('prSceneTag', staticFallback ? 'ILLUSTRATIVE PANEL REFERENCE' : 'LIVE MANUFACTURING FACILITY');
+        text('prStageLabel', 'Three independent production cells');
+    }
+    else {
+        const p = E.product(s.id);
+        assembly = E.compose(E.defaults(s.id));
+        plan = M.compile(assembly.parts, assembly.size, M.patternFor(p.category));
+        manufacturing = F.compile(s.id, assembly);
+        ensureRenderer();
+        renderer?.setParts(plan.parts);
+        chooseHighlight(p.category);
+        prepareParticles(p.id);
+        $('prStatic').src = image(p.id);
+        cv.hidden = staticFallback;
+        $('prStatic').hidden = !staticFallback;
+        button('prExplore').hidden = staticFallback;
+        $('prOfficial').href = p.source;
+        text('prSceneTag', staticFallback ? 'ORIGINAL PRODUCT RENDER' : 'LIVE PROCEDURAL GEOMETRY');
+        text('prStageLabel', p.name + ' · illustrative study');
+    } steps(); invalidate(); }
+    function composeCopy(s, time) { let title = '', cap = '', feature = '', kicker = '', reference = ''; if (readyIntro && transport.kind === 'ready') {
+        title = 'Complex products. Clearly understood.';
+        cap = 'Explore industrial screening through procedural 3D, cinematic motion and visual communication. Press play and experience the story.';
+        feature = '40 original product studies · 6 industrial categories';
+        kicker = 'A CREATIVE TECHNOLOGY PORTFOLIO';
+    }
+    else if (s.kind === 'creative') {
+        const f = creativeFrames[Math.min(2, Math.floor(time / s.seconds * 3))];
+        title = f.title;
+        cap = f.caption;
+        feature = f.label;
+        kicker = 'GRAPHIC DESIGN / TECHNICAL COMMUNICATION';
+    }
+    else if (s.kind === 'factory') {
+        const f = Factory.chapter(time, s.seconds);
+        title = f.title;
+        cap = f.text;
+        feature = f.feature;
+        kicker = 'MANUFACTURING FACILITY / ' + f.phase.toUpperCase();
+        reference = Factory.reference;
+    }
+    else {
+        const p = E.product(s.id), story = S.get(s.id), phase = F.cue(time, s.seconds).phase, lifecycle = F.cue(time, s.seconds);
+        title = p.name;
+        kicker = `${E.categories[p.category].toUpperCase()} / ${labels[phase].toUpperCase()}`;
+        cap = phase === 0 ? story.making : phase === 1 ? story.features.map(f => f.title + ': ' + f.benefit).join('. ') + '.' : phase === 2 ? story.operation : phase === 3 ? story.benefit : 'Next: another manufacturing story.';
+        feature = phase === 0 && reducedQuery.matches ? 'Reduced motion · finished product shown' : phase === 0 ? (story.documented ? 'Published manufacturing principle · illustrative tooling' : 'Illustrative production sequence · exact process unverified') : phase === 2 ? (StrataLifecycle.isService(s.id) ? 'Representative maintenance sequence' : 'Contact-driven illustration · not a performance prediction') : phase === 3 ? 'Customer value · product reference below' : 'Product features · independent visualization';
+        if (phase === 3) {
+            const evidence = StrataLifecycle.cases[s.id];
+            if (evidence) {
+                kicker = evidence.title;
+                cap = evidence.copy;
+                feature = evidence.result;
+            }
+            else if (!StrataLifecycle.isService(s.id) && p.category !== 'frames' && p.category !== 'trommels') {
+                if (s.id === 'poly-maxi' && time / s.seconds > .70 + .14 * .58) {
+                    cap = 'Polydeck has published a recycled synthetic screen-media initiative. This visual study illustrates recovery, regrinding and forming material into a new panel; it does not establish this model’s recycling eligibility.';
+                    feature = 'Illustrative recovery · published recycling initiative';
+                }
+                else {
+                    cap = story.benefit + ' Strategic inventories support access to replacement products.';
+                    feature = 'Representative inventory · published distribution network';
+                }
+            }
+        }
+        if (phase === 0) {
+            if (story.process === 'mold') {
+                const stage = F.stage(lifecycle.progress);
+                cap = [`Tooling cores define the openings before the material is introduced. ${story.making}`, `Heated material fills the cavity. This cutaway illustrates formation around the aperture cores.`, `Tooling separates to reveal the finished geometry. ${story.benefit}`, `The illustrative dimensional check relates the formed panel to its intended modular fit. ${story.benefit}`][stage];
+            }
+            kicker = `${E.categories[p.category].toUpperCase()} / ${F.stageNames[F.stage(lifecycle.progress)].toUpperCase()}`;
+        }
+        reference = phase === 0 ? story.processSource : phase === 3 ? (StrataLifecycle.cases[s.id]?.url ?? (s.id === 'poly-maxi' && time / s.seconds > .70 + .14 * .58 ? StrataLifecycle.recycling : (!StrataLifecycle.isService(s.id) && p.category !== 'frames' && p.category !== 'trommels' ? StrataLifecycle.distribution : p.source))) : p.source;
+        if (transport.kind === 'inspect') {
+            title = p.name;
+            cap = 'Drag the model or use the arrow keys to explore. Return to the story when you are ready.';
+            feature = 'Interactive 3D inspection';
+            kicker = E.categories[p.category].toUpperCase() + ' / EXPLORE';
+        }
+    } return { title, cap, feature, kicker, reference }; }
+    const narrativeFields = [['title', 'prTitle'], ['cap', 'prCaption'], ['feature', 'prFeature'], ['kicker', 'prKicker']];
+    const opacity = (id, value) => { const el = $(id), v = String(Number(value.toFixed(4))); if (el.style.opacity !== v)
+        el.style.opacity = v; const clip = `inset(0 ${(100 * (1 - X.smooth(value))).toFixed(2)}% 0 0)`; if (el.style.clipPath !== clip)
+        el.style.clipPath = clip; const peer = { prTitle: 'prImmTitle', prKicker: 'prImmKicker' }[id]; if (peer) {
+        const node = $(peer);
+        node.style.opacity = v;
+        node.style.clipPath = clip;
+    } };
+    function copyBoundaries(s) {
+        const p = X.phase, m = X.mold, q = s.kind !== 'product' ? [0, 1 / 3, 2 / 3, 1] : [0, p.product * m.fill, p.product * m.release, p.product * m.inspect, p.product, p.operation, p.customer, p.customer + (p.exit - p.customer) * m.release, p.exit, p.end];
+        return q.map(x => x * s.seconds);
+    }
+    let narrativePlan;
+    function compileNarrative(s) {
+        const key = [s.id, s.seconds, readyIntro, transport.kind === 'inspect', reducedQuery.matches].join('|');
+        if (narrativePlan?.key === key)
+            return narrativePlan.segments;
+        const bounds = copyBoundaries(s), segments = bounds.slice(0, -1).map((start, i) => ({ start, end: bounds[i + 1], copy: composeCopy(s, (start + bounds[i + 1]) / 2) }));
+        narrativePlan = { key, segments };
+        return segments;
+    }
+    function copyFor(_c) {
+        const s = slides[index];
+        if (!s)
+            return;
+        const time = transport.time, segments = compileNarrative(s), found = segments.findIndex(q => time >= q.start && time < q.end), at = found < 0 ? segments.length - 1 : found, segment = segments[at], copy = segment.copy;
+        const before = segments[at - 1], after = segments[at + 1], steady = reducedQuery.matches || transport.kind === 'inspect' || transport.kind === 'ready';
+        narrativeFields.forEach(([field, id]) => { const fadeIn = Number(!!before && before.copy[field] !== segment.copy[field]), fadeOut = Number(!!after && after.copy[field] !== segment.copy[field]); opacity(id, steady ? 1 : N.intervalOpacity(time, segment.start, segment.end, fadeIn, fadeOut, N.transitionWidth(s.seconds))); text(id, copy[field]); });
+        text('prImmTitle', copy.title);
+        text('prImmKicker', copy.kicker);
+        if (s.kind === 'creative') {
+            const f = creativeFrames[Math.min(2, Math.floor(time / s.seconds * 3))], img = $('prCreativeImage'), url = f.id === 'catalog' ? assets.preview : assets.creative?.[f.id] ?? `assets/creative-${f.id}.webp`;
+            if (img.getAttribute('src') !== url)
+                img.src = url;
+            img.alt = f.label;
+            text('prStageLabel', f.label);
+        }
+        if (copy.reference && $('prOfficial').getAttribute('href') !== copy.reference)
+            $('prOfficial').href = copy.reference;
+        const hide = s.kind !== 'product' || (readyIntro && transport.kind === 'ready');
+        $('prOfficial').hidden = s.kind === 'factory' ? false : hide;
+        button('prShare').hidden = hide;
+        button('prInfo').hidden = readyIntro && transport.kind === 'ready';
+        const key = [copy.title, copy.cap, copy.feature, copy.kicker].join('|');
+        if (key === lastCopy)
+            return;
+        lastCopy = key;
+    }
+    // #endregion
+    function draw(c, cam, forceStable = false) {
+        if (!plan || !assembly || !renderer)
+            return;
+        const stable = forceStable || transport.kind === 'inspect', s = slides[index];
+        const life = F.cue(transport.time, s.seconds);
+        lastCamera = cam;
+        const fittedCam = fitted(cam);
+        $('prHotspot').hidden = true;
+        clearMaterial();
+        if (manufacturing && life.manufacturing && !stable && !reducedQuery.matches && transport.kind !== 'blend') {
+            const parts = F.evaluate(manufacturing, life.progress);
+            setStage(parts);
+            renderer.draw(fittedCam, 0, '', false, false, assembly.size, [], false);
+            text('prStageLabel', F.stageNames[F.stage(life.progress)] + ' · illustrative production');
+            const v = $('prVisual'), w = v.clientWidth, h = v.clientHeight;
+            const features = cueFeatures(s);
+            presentAnnotations(features, manufacturingInventory(manufacturing), w, h, s.id + '|manufacturing', () => N.tether(features, parts, fittedCam, assembly.size, w, h, manufacturingInventory(manufacturing), annotationDetail(), false, annotationInsets(h)));
+            return;
+        }
+        if (c.phase === 2 && !stable && !reducedQuery.matches && StrataLifecycle.isService(s.id)) {
+            if (!lifecycleScene)
+                lifecycleScene = new StrataLifecycle.Scene(s.id, assembly);
+            const parts = lifecycleScene.pose(c.demonstration);
+            setStage(parts);
+            renderer.draw({ ...fittedCam, zoom: fittedCam.zoom * .83, rootAngle: 0 }, 0, '', false, false, assembly.size, [], false);
+            lastCamera = { ...cam, zoom: cam.zoom * .83, rootAngle: 0 };
+            text('prStageLabel', 'Service and modular replacement · illustrative');
+            const v = $('prVisual'), w = v.clientWidth, h = v.clientHeight;
+            const features = cueFeatures(s);
+            presentAnnotations(features, lifecycleScene.parts, w, h, s.id + '|service', () => N.tether(features, parts, { ...fittedCam, zoom: fittedCam.zoom * .83, rootAngle: 0 }, assembly.size, w, h, lifecycleScene.parts, annotationDetail(), false, annotationInsets(h)));
+            return;
+        }
+        if (c.phase === 3 && !stable && !reducedQuery.matches && !StrataLifecycle.cases[s.id]) {
+            if (!lifecycleScene)
+                lifecycleScene = new StrataLifecycle.Scene(s.id, assembly);
+            const lifecycleProgress = D.clamp((transport.time / s.seconds - .70) / .14), parts = lifecycleScene.pose(lifecycleProgress), lc = { ...fittedCam, zoom: fittedCam.zoom * .69, rootAngle: 0 };
+            setStage(parts);
+            renderer.draw(lc, 0, '', false, false, assembly.size, [], false);
+            lastCamera = { ...cam, zoom: cam.zoom * .69, rootAngle: 0 };
+            text('prStageLabel', s.id === 'poly-maxi' && lifecycleProgress > .58 ? 'Material recovery · illustrative recycling story' : lifecycleScene.label + ' · representative environment');
+            const v = $('prVisual'), w = v.clientWidth, h = v.clientHeight;
+            const features = cueFeatures(s), inventory = lifecycleScene.parts;
+            presentAnnotations(features, inventory, w, h, s.id + '|lifecycle', () => N.tether(features, parts, lc, assembly.size, w, h, inventory, annotationDetail(), false, annotationInsets(h)));
+            return;
+        }
+        if (c.phase === 2 && !stable && !reducedQuery.matches) {
+            if (!operation)
+                operation = new StrataLiving.Scene(s.id, StrataLiving.operationalAssembly(s.id, assembly));
+            const sample = operation.sample(c.demonstration), parts = operation.parts(operation.assembly.parts, sample), opCam = { ...fittedCam, rootAngle: 0, zoom: fittedCam.zoom * .82 };
+            lastCamera = { ...cam, rootAngle: 0, zoom: cam.zoom * .82 };
+            setStage(parts);
+            // The material stream drains toward the end of operation instead of vanishing at the next cue.
+            const drainQ = D.clamp((transport.time / s.seconds - .665) / .035), particles = StrataLiving.drain(sample.particles, drainQ, assembly.size);
+            drawMaterial(opCam, assembly.size, particles, operation.mode === 'rotary');
+            text('prStageLabel', `Contact-driven ${operation.mode === 'rotary' ? 'rotary screening' : operation.mode === 'wet' ? 'wet material flow' : operation.mode === 'impact' ? 'impact exposure' : 'material transport'} · illustrative`);
+            const v = $('prVisual'), w = v.clientWidth, h = v.clientHeight;
+            const track = materialTrack(operation), features = cueFeatures(s);
+            presentAnnotations(features, track?.inventory ?? operation.assembly.parts, w, h, s.id + '|operation', () => { const target = track ? materialTarget(track, particles, assembly.size) : undefined; return N.tether(features, target ? [target, ...parts] : parts, opCam, assembly.size, w, h, track?.inventory ?? operation.assembly.parts, annotationDetail(), operation.mode === 'rotary', annotationInsets(h)); });
+            return;
+        }
+        const explode = stable ? 0 : c.explosion;
+        M.evaluate(plan, stable || reducedQuery.matches ? 1 : life.post, explode, false);
+        setStage(plan.parts);
+        const section = stable ? false : c.section;
+        renderer.draw(fittedCam, 0, '', false, section, assembly.size, [], false);
+        text('prStageLabel', E.product(s.id).name + ' · illustrative product study');
+        if ((stable || c.phase >= 1 && c.phase <= 3) && !staticFallback) {
+            const v = $('prVisual'), w = v.clientWidth, h = v.clientHeight;
+            const features = cueFeatures(s);
+            presentAnnotations(features, plan.parts, w, h, s.id + '|product', () => N.tether(features, plan.parts, fittedCam, assembly.size, w, h, plan.parts, annotationDetail(), section, annotationInsets(h)), reducedQuery.matches ? 1 : D.clamp((transport.time / s.seconds - [0, .32, .50, .70, .84][c.phase]) / .025));
+        }
+        else
+            clearAnnotations();
+    }
+    function sceneCue(t, s, p) { const c = D.cue(t, s.seconds, p.category, hasNext(), reducedQuery.matches), life = F.cue(t, s.seconds), q = t / s.seconds; return { ...c, phase: life.phase, entry: life.post, zoom: life.manufacturing ? .68 + .20 * D.ease((life.progress - .80) / .20) : c.zoom, explosion: life.phase === 2 ? c.explosion : 0, section: p.category === 'trommels' && life.phase === 2, demonstration: D.clamp((q - .50) / .20), turn: life.manufacturing ? 0 : c.turn, highlight: life.phase >= 1 && life.phase <= 3 }; }
+    function drawFactory(cam) { const parts = factoryScene().evaluate(factorySeconds); lastCamera = cam; setStage(parts); renderer?.draw(fitted(cam), 0, '', false, false, Factory.size, [], false); const s = slides[index], f = Factory.features[Math.min(2, Math.floor(D.clamp(transport.time / s.seconds) * 3))], v = $('prVisual'), w = v.clientWidth, h = v.clientHeight; presentAnnotations([f], parts, w, h, 'factory|' + f.prefix, () => N.tether([f], parts, fitted(cam), Factory.size, w, h, parts, annotationDetail(), false, annotationInsets(h))); text('prStageLabel', '3 staggered cells · illustrative production'); }
+    function captureStage() { if (welcome)
+        return welcomeSurface(); if (bridge)
+        return B.capture(bridge.parts, 1); if (slides[index]?.kind === 'factory')
+        return B.capture(factoryScene().visibleParts(), Factory.size, 0, annotationDetail()); if (plan && assembly)
+        return B.capture(displayedParts ?? plan.parts, assembly.size, lastCamera.rootAngle ?? 0, renderProfile === 'realism' ? 'realism' : 'canonical'); return undefined; }
+    let bridgeHeading = { from: '', to: '' };
+    function bridgeInformation(progress) {
+        const q = D.clamp(progress), old = q < .45, alpha = old ? 1 - N.ramp((q - .20) / .25) : N.ramp((q - .45) / .25);
+        text('prTitle', old ? bridgeHeading.from : bridgeHeading.to);
+        opacity('prTitle', alpha);
+        const a = N.ramp(q / .14);
+        ['prKicker', 'prCaption', 'prFeature'].forEach(id => opacity(id, a));
+    }
+    const destinationSurfaces = new Map();
+    function destinationSurface(s, time) {
+        if (s.kind === 'factory') {
+            factoryScene().evaluate(factorySeconds);
+            return { surface: B.capture(factoryScene().visibleParts(), Factory.size, 0, annotationDetail()), camera: Factory.camera(factorySeconds) };
+        }
+        const detail = annotationDetail(), key = [s.id, s.seconds, time, detail].join('|'), prior = destinationSurfaces.get(key);
+        if (prior) {
+            destinationSurfaces.delete(key);
+            destinationSurfaces.set(key, prior);
+            return prior;
+        }
+        const product = E.product(s.id), a = E.compose(E.defaults(s.id)), c = sceneCue(time, s, product), life = F.cue(time, s.seconds);
+        let camera = cameraFor(c), parts;
+        if (life.manufacturing) {
+            parts = F.evaluate(F.compile(s.id, a), life.progress);
+        }
+        else if (life.phase === 2 && StrataLifecycle.isService(s.id)) {
+            const scene = new StrataLifecycle.Scene(s.id, a);
+            parts = scene.pose(c.demonstration);
+            camera = { ...camera, zoom: camera.zoom * .83, rootAngle: 0 };
+        }
+        else if (life.phase === 2) {
+            const scene = new StrataLiving.Scene(s.id, StrataLiving.operationalAssembly(s.id, a)), sample = scene.sample(c.demonstration);
+            parts = scene.parts(scene.assembly.parts, sample);
+            camera = { ...camera, zoom: camera.zoom * .82, rootAngle: 0 };
+        }
+        else if (life.phase === 3 && !StrataLifecycle.cases[s.id]) {
+            const scene = new StrataLifecycle.Scene(s.id, a);
+            parts = scene.pose(D.clamp((time / s.seconds - X.phase.customer) / (X.phase.exit - X.phase.customer)));
+            camera = { ...camera, zoom: camera.zoom * .69, rootAngle: 0 };
+        }
+        else {
+            const m = M.compile(a.parts, a.size, M.patternFor(product.category));
+            M.evaluate(m, life.post, c.explosion, false);
+            parts = m.parts;
+        }
+        const result = { surface: B.capture(parts, a.size, camera.rootAngle ?? 0, detail), camera };
+        destinationSurfaces.set(key, result);
+        if (destinationSurfaces.size > 4)
+            destinationSurfaces.delete(destinationSurfaces.keys().next().value);
+        return result;
+    }
+    function beginBridge(source, target, resume, duration, automatic = false, startTime = transport.time, progress = 0, from = lastCamera, targetTime = 0, space = 'ordinary') { factoryBridgeSource = slides[index]?.kind === 'factory' && slides[target].kind !== 'factory'; factoryLast = 0; bridgeParticles = visibleParticles.filter(p => p.active && p.state < 2).map(p => ({ ...p, x: p.x / particleSize, y: p.y / particleSize, z: p.z / particleSize, r: p.r / particleSize })); bridgeDrain = new StrataBridgeEffects.DrainArena(bridgeParticles); const dest = slides[target]; if (!D.geometric(dest) || !renderer)
+        throw Error('Missing transition destination'); const destination = destinationSurface(dest, targetTime), b = destination.surface; bridgeHeading = { from: automatic ? D.name(slides[index]) : ($('prTitle').textContent ?? ''), to: D.name(dest) }; annotation?.beginRetirement($('prVisual').clientWidth, $('prVisual').clientHeight); displayedParts = undefined; bridge = B.compile(source, b, space); compositor?.sharedSurface(space === 'spatial' ? 'transfer' : 'local'); bridgeEffects = new StrataBridgeEffects.Materialization(bridge); B.evaluate(bridge, progress); renderer.setPortal?.(0); renderer.setParts(bridge.parts); const to = destination.camera; transport = { kind: 'transition', time: startTime, anchor: now() - progress * duration, target, resume, from: { ...from, rootAngle: 0 }, to: { ...to, rootAngle: 0 }, duration, progress, paused: false, automatic, startTime, targetTime }; $('prHotspot').hidden = true; button('prExplore').disabled = true; text('prKicker', dest.kind === 'factory' ? 'NEXT / MANUFACTURING FACILITY' : 'NEXT PRODUCT / ' + E.categories[E.product(dest.id).category].toUpperCase()); text('prCaption', targetTime === 0 ? 'The current form transitions into the next product’s manufacturing setup.' : 'The current form transitions into the selected product demonstration.'); text('prFeature', 'Illustrative transformation · not a physical conversion'); $('prOfficial').hidden = true; button('prShare').hidden = true; button('prInfo').hidden = true; text('prStageLabel', targetTime === 0 ? 'Transition to manufacturing' : 'Transition to selected demonstration'); bridgeInformation(progress); playingUI(); invalidate(); }
+    function finishBridge(t) { factoryLast = 0; factoryBridgeSource = false; if (transport.kind !== 'transition')
+        return; const a = transport; arrived = true; transport = a.resume ? { kind: 'playing', time: a.targetTime, anchor: t - a.targetTime * 1000 } : { kind: 'paused', time: a.targetTime }; loadSlide(a.target); button('prExplore').disabled = false; }
+    // #region Truthful transition-specific semantic binding and materialization
+    const transferParticlePoint = new Float64Array(3);
+    const transportFeature = [{ prefix: 'transport-', title: 'Cinematic surface transition', benefit: 'Illustrative geometry transformation, not a manufacturing step', slot: 0 }];
+    function drawBridge(progress) {
+        if (transport.kind !== 'transition' || !bridge || !renderer)
+            return;
+        bridgeInformation(progress);
+        const cam = blendCamera(transport.from, transport.to, progress), shared = StrataRender.morphFor(bridge.parts[0].mesh)?.spatial, spatial = shared && compositor?.transferSample(fitted(transport.from), fitted(transport.to));
+        const evaluate = { ordinary: () => { B.evaluate(bridge, progress); return fitted(cam); }, spatial: () => { B.evaluateSpatial(bridge, spatial, renderer?.deformationPolicy?.() ?? 'cpu'); return StrataTransfer.camera; } };
+        const fittedCam = evaluate[spatial ? 'spatial' : 'ordinary']();
+        lastCamera = spatial ? StrataTransfer.camera : cam;
+        const particles = bridgeDrain?.evaluate(D.ease(progress), 1) ?? StrataLiving.drain(bridgeParticles, D.ease(progress), 1), generated = bridgeEffects?.evaluate(progress) ?? [];
+        spatial && particles.forEach(p => { StrataTransfer.project(p.x, p.y, p.z, spatial.source, spatial.control[1], transferParticlePoint); p.x = transferParticlePoint[0]; p.y = transferParticlePoint[1]; p.z = transferParticlePoint[2]; p.r *= spatial.source.lens[0] * .5 * spatial.source.card[3]; });
+        drawMaterial(fittedCam, 1, bridgeDrain?.merge(particles, generated) ?? particles.concat(generated));
+        const v = $('prVisual'), w = v.clientWidth, h = v.clientHeight, q = N.ramp((progress - .24) / .14) * (1 - N.ramp((progress - .84) / .14));
+        const publish = { retirement: () => annotation?.retire(progress, w, h), transport: () => { activeInformation = transportFeature; const calls = N.tether(transportFeature, bridge.parts, fittedCam, 1, w, h, bridge.parts, 'canonical', false, annotationInsets(h)); annotation?.update(calls, w, h, 1, 'tethered', [{ text: q, connection: q }]); } };
+        publish[!spatial && progress < .24 ? 'retirement' : 'transport']();
+        $('prHotspot').hidden = true;
+        $('prCanvas').dataset.transition = String(progress);
+    }
+    // #endregion
+    function autoBridge(s, progress = 0, paused = false) { if (s.kind !== 'product' || !plan || !assembly || !hasNext() || !D.geometric(slides[nextIndex()]) || reducedQuery.matches || staticFallback || !renderer)
+        return false; const start = s.seconds * .84, c = D.cue(start, s.seconds, E.product(s.id).category, false, false); M.evaluate(plan, 1, 0, false); lastCamera = cameraFor(c); let sourceParts = plan.parts; if (!StrataLifecycle.cases[s.id]) {
+        if (!lifecycleScene)
+            lifecycleScene = new StrataLifecycle.Scene(s.id, assembly);
+        sourceParts = lifecycleScene.pose(1);
+        lastCamera = { ...lastCamera, zoom: lastCamera.zoom * .69, rootAngle: 0 };
+    } const source = B.capture(sourceParts, assembly.size, lastCamera.rootAngle ?? 0, renderProfile === 'realism' ? 'realism' : 'canonical'); clearMaterial(); beginBridge(source, nextIndex(), !paused, s.seconds * .16 * 1000, true, start, progress, lastCamera); if (transport.kind === 'transition') {
+        transport.paused = paused;
+        transport.time = start + progress * s.seconds * .16;
+    } drawBridge(progress); return true; }
+    function hasNext() { return index < slides.length - 1 || mode === 'exhibition'; }
+    function nextIndex() { return index < slides.length - 1 ? index + 1 : 0; }
+    function start(t) { if (transport.kind === 'transition') {
+        transport.paused = false;
+        transport.resume = true;
+        transport.anchor = now() - transport.progress * transport.duration;
+        playingUI();
+        invalidate();
+        return;
+    } readyIntro = false; transport = { kind: 'playing', time: t, anchor: now() - t * 1000 }; lastPhase = -1; lastCopy = ''; playingUI(); invalidate(); }
+    function pause() { if (transport.kind === 'transition') {
+        transport.paused = true;
+        transport.resume = false;
+    }
+    else if (transport.kind === 'playing' || transport.kind === 'blend' || transport.kind === 'travel') {
+        transport = { kind: 'paused', time: transport.time };
+    } narration?.pause(); playingUI(); invalidate(); }
+    function go(j, resume, animate = true) { if (j < 0 || j >= slides.length || j === index && transport.kind !== 'transition')
+        return; readyIntro = false; silence(); const source = animate && !reducedQuery.matches && !staticFallback && D.geometric(slides[j]) ? captureStage() : undefined; if (source) {
+        beginBridge(source, j, resume, 1800);
+        return;
+    } arrived = false; transport = resume ? { kind: 'playing', time: 0, anchor: now() } : { kind: 'paused', time: slides[j].seconds * .2 }; loadSlide(j); button('prExplore').disabled = false; playingUI(); invalidate(); }
+    function seek(t, explicit = false) { clearMaterial(); silence(); readyIntro = false; const q = D.locate(slides, t); const hadBridge = !!bridge; if (explicit && q.index === index && introState.kind === 'introduced')
+        narration?.markSeek(); transport = { kind: 'paused', time: q.time }; arrived = q.index > 0 && slides[q.index - 1].kind === 'product'; if (q.index !== index || hadBridge)
+        loadSlide(q.index); button('prExplore').disabled = false; delete $('prCanvas').dataset.transition; const s = slides[index]; if (s.kind === 'product' && q.time >= s.seconds * .84 && autoBridge(s, D.clamp((q.time / s.seconds - .84) / .16), true)) {
+        playingUI();
+        invalidate();
+        return;
+    } lastPhase = -1; lastCopy = ''; playingUI(); invalidate(); }
+    function choose(m, id, audience = '', splash = false) { railMotion = { kind: 'idle' }; const next = D.playlist(m, id, audience), source = !splash && visible && (plan || slides[index]?.kind === 'factory') && D.geometric(next[0]) && !reducedQuery.matches && !staticFallback ? captureStage() : undefined; const from = lastCamera; clearWelcome(); revision++; silence(); introState = { kind: 'none' }; mode = m; slides = next; compileAddresses(); readyIntro = splash; transport = { kind: 'ready', time: 0 }; input('prSeek').max = String(D.total(slides)); if (source && renderer) {
+        readyIntro = false;
+        index = 0;
+        steps();
+        beginBridge(source, 0, false, 1800, false, 0, 0, from);
+    }
+    else {
+        arrived = false;
+        loadSlide(0);
+        button('prExplore').disabled = false;
+        if (splash)
+            showWelcome();
+    } }
+    function active() { return visible && (!!compositor?.active() || dirty || welcomeRunning() || !!welcome?.returning || (!!welcome && !!narration?.enabled() && welcomeVoiceSeconds < welcomeCue.end && !document.hidden && !dialog().open) || transport.kind === 'travel' || transport.kind === 'playing' || (transport.kind === 'transition' && !transport.paused) || transport.kind === 'blend' || (slides[index]?.kind === 'factory' && !reducedQuery.matches && !document.hidden && !dialog().open && !staticFallback && railMotion.kind === 'idle')); }
+    StrataPresentation.active = active;
+    function frameVisual(t) {
+        if (!visible || !slides.length)
+            return;
+        if (compositor?.sample(t))
+            dirty = true;
+        const full = $('prShell').dataset.expansion === 'full';
+        $('prImmExit').hidden = !full;
+        $('prImmTools').hidden = !full || !!welcome;
+        $('prImmCopy').hidden = !full || !!welcome || narration?.settings().captions === 'off';
+        if (full) {
+            text('prImmTitle', $('prTitle').textContent ?? '');
+            text('prImmKicker', $('prKicker').textContent ?? '');
+        }
+        commitNavigation();
+        if (welcome) {
+            welcomeFrame(t);
+            return;
+        }
+        const s = slides[index];
+        factoryClock(t, !document.hidden && !dialog().open && !reducedQuery.matches && railMotion.kind === 'idle' && (transport.kind === 'transition' ? factoryBridgeSource : s.kind === 'factory'));
+        if (transport.kind === 'travel') {
+            const a = transport, q = D.clamp((t - a.anchor) / a.duration);
+            a.time = a.from + (a.to - a.from) * D.ease(q);
+            if (s.kind === 'product' && (dirty || t - lastDraw >= frameInterval() || q === 1)) {
+                dirty = false;
+                lastDraw = t;
+                const c = sceneCue(a.time, s, E.product(s.id));
+                copyFor(c);
+                timeUI();
+                draw(c, cameraFor(c));
+            }
+            if (q === 1)
+                start(a.to);
+            return;
+        }
+        if (transport.kind === 'transition') {
+            const a = transport;
+            const q = a.paused ? a.progress : D.clamp((t - a.anchor) / a.duration);
+            a.progress = q;
+            if (a.automatic)
+                a.time = a.startTime + q * a.duration / 1000;
+            const needsDraw = dirty || (!a.paused && (t - lastDraw >= frameInterval() || q === 1));
+            dirty = false;
+            if (needsDraw) {
+                drawBridge(q);
+                lastDraw = t;
+                timeUI();
+            }
+            if (q === 1 && !a.paused) {
+                delete $('prCanvas').dataset.transition;
+                finishBridge(t);
+            }
+            return;
+        }
+        if (transport.kind === 'playing') {
+            const candidate = Math.min(s.seconds, Math.max(transport.time, (t - transport.anchor) / 1000)), next = voiceTime(s, transport.time, candidate, t);
+            transport.time = next;
+            transport.anchor = t - next * 1000;
+            if (navigation.kind === 'demo' && transport.time >= addresses[navigation.address].end) {
+                transport = { kind: 'paused', time: Math.max(addresses[navigation.address].start, addresses[navigation.address].end - .001) };
+                silence();
+                playingUI();
+                dirty = true;
+            }
+            else {
+                if (s.kind === 'product' && transport.time >= s.seconds * .84 && hasNext() && D.geometric(slides[nextIndex()]) && autoBridge(s, D.clamp((transport.time / s.seconds - .84) / .16)))
+                    return;
+                if (transport.time >= s.seconds) {
+                    if (hasNext()) {
+                        const target = nextIndex();
+                        arrived = false;
+                        transport = { kind: 'playing', time: 0, anchor: t };
+                        loadSlide(target);
+                        return;
+                    }
+                    transport = { kind: 'ended', time: s.seconds };
+                    silence();
+                    playingUI();
+                    dirty = true;
+                }
+            }
+        }
+        if (transport.kind === 'blend') {
+            const q = D.clamp((t - transport.anchor) / 650), a = transport;
+            if (s.kind === 'product') {
+                const c = sceneCue(a.time, s, E.product(s.id));
+                const blend = D.ease(q);
+                draw({ ...c, entry: c.exit ? c.entry * blend : 1 + (c.entry - 1) * blend, explosion: c.explosion * blend, section: c.section && q >= .92, highlight: c.highlight && q >= .92 }, blendCamera(a.from, cameraFor(c), q));
+            }
+            if (s.kind === 'factory')
+                drawFactory(blendCamera(a.from, Factory.camera(factorySeconds), q));
+            if (q === 1) {
+                transport = a.resume ? { kind: 'playing', time: a.time, anchor: t - a.time * 1000 } : { kind: 'paused', time: a.time };
+                lastCopy = '';
+                playingUI();
+                invalidate();
+            }
+            return;
+        }
+        const p = s.kind === 'product' ? E.product(s.id) : undefined;
+        const c = p ? sceneCue(transport.time, s, p) : undefined;
+        const phase = c?.phase ?? Math.min(2, Math.floor(transport.time / s.seconds * 3));
+        const phaseChanged = phase !== lastPhase;
+        const due = t - lastDraw >= frameInterval();
+        if (!dirty && !phaseChanged && (!due || reducedQuery.matches || (transport.kind !== 'playing' && s.kind !== 'factory'))) {
+            if (transport.kind === 'playing' && t - lastDraw > 150) {
+                timeUI();
+                lastDraw = t;
+            }
+            return;
+        }
+        const wasDirty = dirty;
+        dirty = false;
+        lastDraw = t;
+        lastPhase = phase;
+        copyFor(c);
+        timeUI();
+        if (s.kind === 'factory') {
+            drawFactory(transport.kind === 'inspect' ? transport.camera : Factory.camera(factorySeconds));
+            return;
+        }
+        if (c && p) {
+            const ready = transport.kind === 'ready', inspect = transport.kind === 'inspect';
+            if (wasDirty || phaseChanged || !reducedQuery.matches) {
+                const cam = transport.kind === 'inspect' ? transport.camera : cameraFor(c);
+                draw(ready ? { ...c, highlight: false } : c, cam, inspect);
+            }
+        }
+    }
+    function factoryEvidence() { return factory?.evidence(); }
+    StrataPresentation.factoryEvidence = factoryEvidence;
+    function frame(t) { frameVisual(t); syncNarration(t); }
+    StrataPresentation.frame = frame;
+    function openMenu() { pause(); menuPage = 0; renderMenu(); if (!dialog().open)
+        dialog().showModal(); }
+    function closeMenu() { if (dialog().open)
+        dialog().close(); if (welcome) {
+        welcome.last = 0;
+        invalidate();
+    } }
+    function renderMenu() { const q = input('prSearch').value.toLowerCase().trim(), cat = $('prCategory').value, items = E.registry.filter(p => (cat === 'all' || p.category === cat) && `${p.name} ${p.description} ${E.categories[p.category]}`.toLowerCase().includes(q)); const per = matchMedia('(max-height:620px)').matches ? 4 : 6, pages = Math.max(1, Math.ceil(items.length / per)); menuPage = Math.min(menuPage, pages - 1); $('prProductGrid').replaceChildren(...items.slice(menuPage * per, (menuPage + 1) * per).map(p => { const b = document.createElement('button'), im = document.createElement('img'), n = document.createElement('strong'), small = document.createElement('small'); im.src = image(p.id); im.alt = ''; im.width = 300; im.height = 140; n.textContent = p.name; small.textContent = E.categories[p.category]; b.append(im, n, small); b.setAttribute('aria-label', `Present ${p.name}`); b.onclick = () => { closeMenu(); const route = `#/products/${p.id}`; if (location.hash === route)
+        return; location.hash = route; }; return b; })); text('prPageCount', `${items.length} products · ${menuPage + 1}/${pages}`); button('prPagePrev').disabled = menuPage === 0; button('prPageNext').disabled = menuPage >= pages - 1; }
+    function toggleInspect() { if (transport.kind === 'transition')
+        return; if ((slides[index]?.kind !== 'factory' && (!assembly || !plan)) || staticFallback)
+        return; if (transport.kind === 'inspect') {
+        const a = transport;
+        transport = reducedQuery.matches ? (a.wasPlaying ? { kind: 'playing', time: a.time, anchor: now() - a.time * 1000 } : { kind: 'paused', time: a.time }) : { kind: 'blend', time: a.time, anchor: now(), from: a.camera, resume: a.wasPlaying };
+    }
+    else {
+        const resume = isPlaying();
+        const t = transport.time;
+        silence();
+        readyIntro = false;
+        manualCamera = { ...lastCamera, rootAngle: 0 };
+        transport = { kind: 'inspect', time: t, wasPlaying: resume, camera: manualCamera };
+    } lastCopy = ''; playingUI(); invalidate(); }
+    async function fullscreen() {
+        const actions = { native: async () => { await document.exitFullscreen(); setViewport('contained'); }, immersive: async () => { setViewport('contained'); }, contained: async () => { setViewport('immersive'); try {
+                await $('prShell').requestFullscreen();
+                setViewport('native');
+            }
+            catch {
+                button('prFull').title = 'Browser fullscreen unavailable; immersive viewport active.';
+            } } };
+        await actions[viewport]();
+    }
+    let renderProfile = new URLSearchParams(location.search).get('render') === 'engineering' ? 'engineering' : 'realism';
+    function setRenderProfile(profile) { renderProfile = profile; const select = $('prRenderProfile'); select.value = profile; renderer instanceof StrataRealism.View && renderer.setProfile(profile); invalidate(); }
+    function enter(path, query) { const wasVisible = visible; visible = true; compositor?.reload(); if (!wasVisible) {
+        plan = undefined;
+        assembly = undefined;
+        bridge = undefined;
+    } document.body.classList.add('pr-active'); $('prShell').hidden = false; const seg = path.split('/').filter(Boolean), head = seg[0] ?? ''; closeMenu(); if (head === 'products' && E.registry.some(p => p.id === seg[1]))
+        choose('single', seg[1]);
+    else if (head === 'products') {
+        choose('complete');
+        $('prCategory').value = new URLSearchParams(query).get('category') ?? 'all';
+        if (!$('prCategory').value)
+            $('prCategory').value = 'all';
+        openMenu();
+    }
+    else if (head === 'creative' || (head === 'for' && seg[1] === 'marketing'))
+        choose('creative', undefined, seg[1]);
+    else if (head === 'for' && seg[1] === 'hr')
+        choose('quick', undefined, '', true);
+    else if (head === 'for' && seg[1] === 'product')
+        choose('showcase');
+    else if (head === 'present' && ['quick', 'showcase', 'complete', 'exhibition', 'creative'].includes(seg[1]))
+        choose(seg[1]);
+    else if (head === 'factory') {
+        choose('showcase');
+        seek(D.total(slides) - slides[slides.length - 1].seconds);
+        start(0);
+    }
+    else if (head === 'about')
+        choose('creative');
+    else
+        choose('showcase', undefined, '', head === ''); invalidate(); }
+    StrataPresentation.enter = enter;
+    function leave() { railMotion = { kind: 'idle' }; compositor?.reset(); viewport = 'contained'; $('prShell').dataset.viewport = 'contained'; clearMaterial(); bridgeParticles = []; operation = undefined; lifecycleScene = undefined; clearAnnotations(); displayedParts = undefined; manufacturing = undefined; clearWelcome(); visible = false; bridge = undefined; bridgeEffects = undefined; plan = undefined; assembly = undefined; revision++; silence(); introState = { kind: 'none' }; closeMenu(); transport = { kind: 'paused', time: transport.time }; $('prShell').hidden = true; document.body.classList.remove('pr-active'); }
+    StrataPresentation.leave = leave;
+    function init(h) {
+        host = h;
+        setViewport('contained');
+        const annotationSelect = $('prAnnotationMode');
+        annotationSelect.value = annotationMode;
+        annotationSelect.onchange = () => { annotationMode = annotationSelect.value === 'tracking' ? 'tracking' : 'fixed'; clearAnnotations(); invalidate(); };
+        const renderSelect = $('prRenderProfile');
+        renderSelect.value = renderProfile;
+        renderSelect.onchange = () => setRenderProfile(renderSelect.value === 'engineering' ? 'engineering' : 'realism');
+        $('prCanvas').addEventListener('strata-renderer-ready', invalidate);
+        annotation = new N.Overlay(document.getElementById('prAnnotations'));
+        const detail = $('prFeatureDialog');
+        $('prAnnotations').addEventListener('strata-feature', e => { const feature = e.detail; const s = slides[index]; if (!s || s.kind === 'creative')
+            return; pause(); text('prFeatureTitle', feature.title); text('prFeatureDetail', feature.benefit); text('prFeatureContext', s.kind === 'factory' ? 'Illustrative facility · not verified manufacturer specifications' : S.get(s.id).benefit); $('prFeatureSource').href = s.kind === 'factory' ? Factory.reference : E.product(s.id).source; if (!detail.open)
+            detail.showModal(); });
+        button('prFeatureClose').onclick = () => detail.close();
+        const info = $('prInfoDialog');
+        button('prInfoClose').onclick = () => info.close();
+        button('prInfo').onclick = () => { const slide = slides[index]; if (!slide)
+            return; pause(); const copy = composeCopy(slide, transport.time); if (slide.kind !== 'product') {
+            text('prInfoTitle', copy.title);
+            text('prInfoNarrative', copy.cap);
+            text('prInfoEvidence', copy.feature);
+            $('prInfoFeatures').replaceChildren();
+            info.showModal();
+            return;
+        } const story = S.get(slide.id); text('prInfoTitle', copy.title); text('prInfoNarrative', copy.cap); text('prInfoEvidence', copy.feature); const all = new Map(); [...activeInformation, ...story.features].forEach(f => all.set(f.prefix + '|' + f.title, f)); $('prInfoFeatures').replaceChildren(...Array.from(all.values(), f => { const item = document.createElement('li'), title = document.createElement('strong'), body = document.createElement('p'); title.textContent = f.title; body.textContent = f.benefit; item.append(title, body); return item; })); if (!info.open)
+            info.showModal(); };
+        button('prFactoryOrbit').onclick = () => { if (!welcome)
+            return; if (welcome.orbit) {
+            welcome.returning = { from: { ...welcome.orbit }, anchor: now() };
+            welcome.orbit = undefined;
+        }
+        else {
+            welcome.orbit = { ...lastCamera };
+            welcome.returning = undefined;
+        } button('prFactoryOrbit').setAttribute('aria-pressed', String(!!welcome.orbit)); text('prFactoryOrbit', welcome.orbit ? 'Cinematic view' : 'Orbit view'); invalidate(); };
+        button('prWelcomeStart').onclick = () => { startWelcome('showcase'); button('prPlay').focus(); };
+        button('prWelcomeQuick').onclick = () => { startWelcome('quick'); button('prPlay').focus(); };
+        dialog().addEventListener('close', () => { if (welcome) {
+            welcome.last = 0;
+            invalidate();
+        } });
+        button('prWelcomeBrowse').onclick = openMenu;
+        button('prWelcomeMotion').onclick = () => { if (!welcome)
+            return; welcome.paused = !welcome.paused; welcome.last = 0; button('prWelcomeMotion').setAttribute('aria-pressed', String(welcome.paused)); text('prWelcomeMotion', welcome.paused ? 'Resume animation' : 'Pause animation'); invalidate(); };
+        const raw = document.getElementById('scAssetData');
+        assets = raw ? JSON.parse(raw.textContent ?? '{}') : { images: {}, catalog: 'assets/catalog.pdf', preview: 'assets/catalog.webp' };
+        $('prCreativeImage').src = assets.preview;
+        $('prPDF').href = assets.catalog;
+        for (const [k, v] of Object.entries(E.categories))
+            $('prCategory').append(new Option(v, k));
+        button('prPlay').onclick = () => { if (welcome) {
+            startWelcome(mode);
+            return;
+        } if (isPlaying())
+            pause();
+        else if (transport.kind === 'ended') {
+            if (index !== 0 && slides[0].kind === 'product' && plan) {
+                go(0, true);
+            }
+            else {
+                arrived = false;
+                transport = { kind: 'ready', time: 0 };
+                loadSlide(0);
+                start(0);
+            }
+        }
+        else if (transport.kind === 'inspect')
+            toggleInspect();
+        else
+            start(navigation.kind === 'demo' && transport.time >= addresses[navigation.address].end - .002 ? addresses[navigation.address].start : transport.kind === 'ready' ? 0 : transport.time); };
+        button('prPrev').onclick = () => chapter(-1);
+        button('prNext').onclick = () => chapter(1);
+        button('prDemoPrev').onclick = () => moveDemo(-1);
+        button('prDemoNext').onclick = () => moveDemo(1);
+        button('prReplay').onclick = () => { if (transport.kind === 'transition') {
+            transport.anchor = now();
+            transport.progress = 0;
+            transport.paused = false;
+            transport.resume = true;
+            invalidate();
+        }
+        else {
+            arrived = false;
+            silence();
+            introState = { kind: 'none' };
+            narrationEntry(slides[index]);
+            start(navigation.kind === 'demo' ? addresses[navigation.address].start : 0);
+        } };
+        input('prSeek').oninput = () => { resetNavigation(); seek(Number(input('prSeek').value), true); };
+        button('prMenu').onclick = openMenu;
+        button('prClose').onclick = closeMenu;
+        button('prPagePrev').onclick = () => { menuPage--; renderMenu(); };
+        button('prPageNext').onclick = () => { menuPage++; renderMenu(); };
+        input('prSearch').oninput = () => { menuPage = 0; renderMenu(); };
+        $('prCategory').onchange = () => { menuPage = 0; renderMenu(); };
+        for (const b of Array.from(document.querySelectorAll('#prDialog [data-mode]')))
+            b.onclick = () => { closeMenu(); const m = b.dataset.mode; if (location.hash === `#/present/${m}`)
+                choose(m);
+            else
+                location.hash = `/present/${m}`; };
+        initializeNarration();
+        button('prFull').onclick = () => void fullscreen();
+        button('prImmersive').onclick = () => void (viewport === 'native' ? fullscreen() : Promise.resolve(setViewport(viewport === 'contained' ? 'immersive' : 'contained')));
+        document.addEventListener('fullscreenchange', () => { setViewport(document.fullscreenElement === $('prShell') ? 'native' : 'contained'); compositor?.resize(); });
+        button('prExplore').onclick = toggleInspect;
+        button('prShare').onclick = async () => { try {
+            const u = new URL(location.href);
+            u.hash = `/products/${slides[index].id}`;
+            await navigator.clipboard.writeText(u.href);
+            text('prShare', 'Link copied');
+        }
+        catch {
+            text('prShare', 'Open product link');
+            location.hash = `/products/${slides[index].id}`;
+        } };
+        const v = $('prVisual');
+        compositor = new StrataImmersive.Compositor($('prShell'), v, $('prStageSlot'), $('prLiveScene'), $('prCardPreview'), document.getElementById('prZenith'), () => host.request(), delta => { const i = addressIndex(), j = X.step(addresses.length, i, delta, boundary()), a = addresses[j]; if (!a || j === i)
+            return undefined; const slide = slides[a.slide]; return { title: D.name(slide), label: a.label, image: slide.kind === 'factory' ? image('poly-dmax') : slide.kind === 'product' ? image(slide.id) : assets.preview }; }, settleRail, sampleRail, acquireRail);
+        $('prImmTools').addEventListener('pointerenter', () => compositor?.chrome('show'));
+        $('prImmTools').addEventListener('focusin', () => compositor?.chrome('show'));
+        button('prImmExit').addEventListener('pointerenter', () => compositor?.chrome('show'));
+        button('prImmExit').addEventListener('focus', () => compositor?.chrome('show'));
+        button('prImmSound').onclick = () => button('prSound').click();
+        button('prImmMenu').onclick = () => button('prMenu').click();
+        button('prImmPlay').onclick = () => button('prPlay').click();
+        button('prImmInspect').onclick = () => button('prExplore').click();
+        button('prImmInfo').onclick = () => button('prInfo').click();
+        button('prImmExit').onclick = () => { if (viewport === 'native')
+            void fullscreen();
+        else
+            setViewport('contained'); };
+        window.addEventListener('resize', () => compositor?.resize());
+        v.addEventListener('dblclick', e => { if (!welcome && transport.kind !== 'inspect' && !(e.target instanceof Element && e.target.closest('button,[role=button]')))
+            setViewport(viewport === 'contained' ? 'immersive' : 'contained'); });
+        StrataViewportInput.attach(v, {
+            mode: () => welcome?.orbit || transport.kind === 'inspect' ? 'inspection' : 'presentation',
+            available: () => welcome ? !!welcome.orbit : slides.length > 0,
+            immersive: () => $('prShell').dataset.expansion === 'full', hint: c => compositor?.contactHint(c), chrome: c => compositor?.chrome(c), chromeDrag: dy => compositor?.chromeDrag(dy), navigate: moveDemo, contact: () => compositor?.contact(), drag: p => compositor?.drag(p), release: d => compositor?.release(d), reveal: () => compositor?.reveal(),
+            orbit: (dx, dy) => { const c = welcome?.orbit ?? (transport.kind === 'inspect' ? transport.camera : undefined); if (!c)
+                return; c.yaw += dx * .008; c.pitch = Math.min(1.45, Math.max(-.25, c.pitch + dy * .008)); invalidate(); },
+            zoom: (ratio) => { const c = welcome?.orbit ?? (transport.kind === 'inspect' ? transport.camera : undefined); if (!c)
+                return; c.zoom = Math.min(1.8, Math.max(.35, c.zoom * ratio)); invalidate(); },
+            pan: (dx, dy) => { const c = welcome?.orbit ?? (transport.kind === 'inspect' ? transport.camera : undefined); if (!c)
+                return; c.panX = Math.max(-1, Math.min(1, c.panX + dx * 2 / Math.max(1, v.clientWidth))); c.panY = Math.max(-1, Math.min(1, c.panY - dy * 2 / Math.max(1, v.clientHeight))); invalidate(); },
+            reset: () => { if (welcome?.orbit) {
+                welcome.orbit = Factory.camera(factorySeconds);
+                invalidate();
+                return;
+            } if (transport.kind !== 'inspect')
+                return; transport.camera = { yaw: -.76, pitch: .48, zoom: 1, orthographic: true, panX: 0, panY: 0 }; invalidate(); },
+            escape: () => { if (viewport === 'native')
+                void fullscreen();
+            else if (viewport === 'immersive')
+                setViewport('contained');
+            else if (transport.kind === 'inspect')
+                toggleInspect(); },
+            play: () => button('prPlay').click()
+        });
+        new ResizeObserver(() => { if (visible)
+            invalidate(); }).observe(v);
+        reducedQuery.addEventListener('change', () => { if (visible) {
+            if (welcome) {
+                welcome.paused = reducedQuery.matches;
+                welcome.last = 0;
+                button('prWelcomeMotion').hidden = reducedQuery.matches || staticFallback;
+                if (reducedQuery.matches) {
+                    welcome.transition = undefined;
+                    welcome.elapsed = 0;
+                    displayWelcomeAsset(welcome.items[welcome.index]);
+                }
+            }
+            if (reducedQuery.matches && transport.kind === 'transition') {
+                finishBridge(now());
+            }
+            invalidate();
+        } });
+        document.addEventListener('visibilitychange', () => { if (visible && document.hidden) {
+            factoryLast = 0;
+            welcomeVoiceLast = 0;
+            if (welcome)
+                welcome.last = 0;
+            pause();
+        }
+        else if (visible && welcome) {
+            welcome.last = 0;
+            invalidate();
+        } });
+        window.addEventListener('pagehide', () => { if (visible)
+            pause(); });
+        window.addEventListener('pageshow', e => { if (e.persisted && visible)
+            invalidate(); });
+    }
+    StrataPresentation.init = init;
+})(StrataPresentation || (StrataPresentation = {}));
+
+"use strict";
+/** RC8 public host: single owned display callback and explicit lifecycle. */
+var StrataPublicHost;
+(function (StrataPublicHost) {
+    let schedule = { kind: 'idle' };
+    const requests = { idle: () => { schedule = { kind: 'queued', handle: requestAnimationFrame(tick) }; }, queued: () => { } };
+    function request() { requests[schedule.kind](); }
+    function tick(t) { schedule = { kind: 'idle' }; StrataPresentation.frame(t); StrataPresentation.active() && request(); }
+    function route() { const [path, query = ''] = (location.hash.slice(1) || '/').split('?'); if (/^\/(studio|engineering|browse|zenith|vox)(\/|$)/.test(path)) {
+        location.replace('#/');
+        return;
+    } StrataPresentation.enter(path, query); request(); }
+    StrataPresentation.init({ request });
+    window.addEventListener('hashchange', route);
+    route();
+})(StrataPublicHost || (StrataPublicHost = {}));
+</script></body></html>

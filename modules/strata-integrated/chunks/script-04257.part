@@ -1,0 +1,1000 @@
+                host.release?.(0);
+                host.mode() === 'inspection' ? beginPinch() : gesture = { kind: 'cancelled' };
+                return;
+            }
+            axis = 'pending';
+            if (host.mode() === 'presentation') {
+                host.immersive?.() ? host.hint?.('begin') : host.contact?.();
+            }
+            gesture = host.mode() === 'inspection' && !(host.immersive?.() && p.y - stage.getBoundingClientRect().top < 48) ? { kind: 'orbit', id: e.pointerId, latest: p } : { kind: 'swipe', id: e.pointerId, start: p, latest: p, time: e.timeStamp };
+        });
+        stage.addEventListener('pointermove', e => {
+            reveal();
+            if (!points.has(e.pointerId))
+                return;
+            const p = point(e);
+            points.set(e.pointerId, p);
+            const g = gesture;
+            const update = { idle: () => { }, cancelled: () => { }, swipe: () => { if (g.kind === 'swipe' && g.id === e.pointerId) {
+                    gesture = { ...g, latest: p };
+                    const dx = p.x - g.start.x, dy = p.y - g.start.y;
+                    const prior = axis;
+                    axis = axis === 'pending' ? X.axis(dx, dy) : axis;
+                    const route = { pending: () => { }, horizontal: () => { if (host.mode() === 'inspection')
+                            return; if (prior === 'pending' && host.immersive?.()) {
+                            host.chrome?.('hide');
+                            host.contact?.();
+                        } host.drag?.(-dx / Math.max(1, stage.clientWidth * .70)); }, vertical: () => { if (host.immersive?.()) {
+                            if (prior === 'pending')
+                                host.hint?.('cancel');
+                            host.chromeDrag?.(dy);
+                        } } };
+                    route[axis]();
+                } }, orbit: () => { if (g.kind === 'orbit' && g.id === e.pointerId) {
+                    host.orbit(p.x - g.latest.x, p.y - g.latest.y);
+                    gesture = { ...g, latest: p };
+                } }, pinch: () => { if (g.kind !== 'pinch' || points.size < 2)
+                    return; const [a, b] = pair(), distance = X.distance(a, b), center = X.center(a, b); host.zoom(distance / g.distance); host.pan(center.x - g.center.x, center.y - g.center.y); gesture = { kind: 'pinch', distance, center }; } };
+            update[g.kind]();
+        });
+        const release = (e, commit) => { const g = gesture; points.delete(e.pointerId); gesture = points.size ? { kind: 'cancelled' } : { kind: 'idle' }; if (commit === 'commit' && g.kind === 'swipe' && g.id === e.pointerId) {
+            const delta = X.swipe(g.start, { x: e.clientX, y: g.start.y }, e.timeStamp - g.time, stage.clientWidth);
+            const dy = e.clientY - g.start.y;
+            const actions = { horizontal: () => { if (host.mode() === 'inspection')
+                    return; if (host.release)
+                    host.release(delta);
+                else
+                    delta !== 0 && host.navigate(delta); }, vertical: () => { if (host.immersive?.())
+                    host.chrome?.(dy >= 0 ? 'show' : 'hide');
+                else
+                    host.release?.(0); }, pending: () => { if (host.mode() === 'inspection')
+                    return; if (host.immersive?.())
+                    host.hint?.('tap');
+                else
+                    host.release?.(0); } };
+            actions[axis]();
+            axis = 'pending';
+        }
+        else if (g.kind === 'swipe' || g.kind === 'cancelled') {
+            host.hint?.('cancel');
+            if (axis === 'vertical')
+                host.chrome?.('hide');
+            host.release?.(0);
+        } axis = 'pending'; };
+        stage.addEventListener('pointerup', e => release(e, 'commit'));
+        stage.addEventListener('pointercancel', e => release(e, 'cancel'));
+        stage.addEventListener('lostpointercapture', e => { if (points.has(e.pointerId))
+            release(e, 'cancel'); });
+        stage.addEventListener('wheel', e => { if (host.mode() !== 'inspection' || excluded(e))
+            return; e.preventDefault(); host.zoom(Math.exp(-e.deltaY * .001)); }, { passive: false });
+        stage.addEventListener('pointerenter', reveal);
+        stage.addEventListener('focusin', reveal);
+        // #endregion
+        // #region Keyboard parity / explicit ownership
+        const keys = { presentation: { ArrowLeft: () => host.navigate(-1), ArrowRight: () => host.navigate(1), ArrowDown: () => host.chrome?.('show'), ArrowUp: () => host.chrome?.('hide'), ' ': host.play }, inspection: { ArrowLeft: () => host.orbit(-22.5, 0), ArrowRight: () => host.orbit(22.5, 0), ArrowUp: () => host.orbit(0, 18.75), ArrowDown: () => host.orbit(0, -18.75), '+': () => host.zoom(1.1), '-': () => host.zoom(1 / 1.1), Home: host.reset, ' ': host.play } };
+        document.addEventListener('keydown', e => { if (document.querySelector('dialog[open]') || (e.key !== 'Escape' && (!host.available() || excluded(e))))
+            return; const action = e.key === 'Escape' ? host.escape : keys[host.mode()][e.key]; if (!action)
+            return; e.preventDefault(); reveal(); action(); });
+        window.addEventListener('blur', () => { host.hint?.('cancel'); points.clear(); gesture = { kind: 'idle' }; if (axis === 'vertical')
+            host.chrome?.('hide'); axis = 'pending'; host.release?.(0); });
+        // #endregion
+    }
+    StrataViewportInput.attach = attach;
+})(StrataViewportInput || (StrataViewportInput = {}));
+
+"use strict";
+/** RC7: public editorial data; manufacturing evidence is independent of illustrative geometry. */
+var StrataStory;
+(function (StrataStory) {
+    const molding = 'https://polydeck.com/why-injection-molding-is-better/';
+    const xpt = 'https://polydeck.com/polydeck-brings-expanded-metaldex-xpt-offering-to-conexpo-con-agg/';
+    const f = (prefix, title, benefit, surface = 'representative') => ({ prefix, title, benefit, surface });
+    const rows = {
+        'poly-dmax': ['mold', 'Precision tooling forms narrow bridges and repeated openings.', 'High open area supports throughput.', 'Mixed feed meets the perforated surface; suitably sized particles can pass.', f('media', 'Open area', 'More room for material passage', 'aperture-wall')],
+        'poly-maxi': ['mold', 'Mold geometry establishes the panel border and aperture pattern.', 'Balances screening area and wear resistance.', 'The openings classify feed while the bridges support the material bed.', f('media', 'Balanced geometry', 'Wear life and screening area', 'interior-top')],
+        'poly-eop': ['mold', 'The molded panel incorporates an edge-oriented opening and attachment layout.', 'Additional attachment options support retrofits.', 'The panel becomes part of a modular screen layout.', f('media', 'Edge configuration', 'Retrofit flexibility', 'outer-margin')],
+        'rub-ultra': ['mold', 'Rubber is formed in tooling with a high-open-area pattern.', 'Designed for high throughput with reduced noise.', 'Rubber media receives mixed aggregate on the screen.', f('media', 'Open rubber surface', 'High-efficiency separation', 'aperture-wall')],
+        'rub-dmax': ['mold', 'Rubber molding establishes narrow bridges and openings.', 'Supports open area in rubber screening applications.', 'Feed encounters the modular rubber screening surface.', f('media', 'Narrow bridges', 'Material passage', 'interior-top')],
+        'rub-maxi': ['mold', 'Tooling forms the thicker border and repeated openings.', 'Balances abrasion resistance and throughput.', 'The rubber panel receives the material bed.', f('media', 'Wider borders', 'Abrasion resistance', 'outer-margin')],
+        'rub-eop': ['mold', 'The mold forms a panel with wider lateral margins.', 'Supports retrofitting existing stringer systems.', 'The module interfaces with the supporting deck.', f('media', 'Lateral margin', 'Legacy-system retrofit', 'outer-margin')],
+        'rub-xtreme': ['layer', 'A steel backing and molded rubber surface form a reinforced media system.', 'Designed for heavier loading with modular convenience.', 'Coarse feed encounters the reinforced screening surface.', f('backing', 'Steel backplate', 'Heavy-load support'), f('media', 'Rubber surface', 'Wear resistance')],
+        'arma-ceramic': ['layer', 'Ceramic elements and a steel-backed construction are represented in layers.', 'Protects structures in aggressive wear conditions.', 'A protective surface receives abrasive material rather than exposing the support.', f('tile', 'Ceramic surface', 'Abrasion protection'), f('backing', 'Steel backing', 'Structural support')],
+        'arma-rubber': ['layer', 'A rubber wear layer is represented over steel backing.', 'Addresses demanding impact and abrasion.', 'The exposed rubber layer receives material contact.', f('media', 'Rubber wear layer', 'Impact and abrasion protection'), f('backing', 'Steel backing', 'Reinforced construction')],
+        'metal-xpt': ['wire', 'Welded wear-resistant wire is encased in a reinforced polyurethane border.', 'Modular handling with wire screening capability.', 'The wire openings provide a path for suitably sized material.', f('wire', 'Welded wire', 'Screening surface'), f('border', 'Encased border', 'Modular changeouts')],
+        'metal-ultra': ['wire', 'Stainless wire geometry is represented with a reinforced border.', 'Helps address difficult screening and product cleanliness.', 'The wire pattern illustrates a flexible screening surface.', f('zig', 'Wire pattern', 'Self-cleaning concept'), f('border', 'Modular border', 'Panel handling')],
+        'metal-pro': ['wire', 'Profile wires are arranged to create narrow drainage paths.', 'Designed for dewatering, drain and rinse, and desliming.', 'Liquid and eligible fines can travel through suitable slots.', f('profile', 'Profile-wire slots', 'Drainage'), f('tie', 'Supporting members', 'Retain wire arrangement')],
+        'protex-cl': ['layer', 'Ceramic wear elements are represented with a protective backing.', 'Protects exposed equipment in abrasive service.', 'Material contact occurs on the protective layer.', f('tile', 'Ceramic wear surface', 'Protects exposed equipment'), f('backing', 'Backing', 'Supports wear elements')],
+        'protex-ml': ['layer', 'Protective media and magnetic attachment elements form the study.', 'Magnetic attachment supports replaceable protection.', 'The liner covers a vulnerable surface.', f('liner', 'Wear layer', 'Surface protection'), f('magnet', 'Magnetic interface', 'Removable mounting')],
+        'protex-l': ['layer', 'A thick protective rubber layer is represented with a substrate.', 'Protects equipment surfaces from material contact.', 'The liner stands between feed and the underlying structure.', f('liner', 'Rubber liner', 'Wear protection'), f('substrate', 'Protected structure', 'Preserve equipment')],
+        'protex-cbl': ['layer', 'An angled liner is formed from a base and side protection.', 'Protects conveyor-side areas exposed to material.', 'The side and base intercept material contact.', f('side-wall', 'Side protection', 'Conveyor wear areas'), f('base-wing', 'Base interface', 'Continuous coverage')],
+        'protex-sl': ['layer', 'A side wear plate and mounting features form the illustrated assembly.', 'Material and sizing options suit different wear applications.', 'The plate protects a side surface.', f('liner', 'Side wear plate', 'Application-specific protection'), f('fastener', 'Mounting point', 'Replaceable interface')],
+        'protex-uc': ['coat', 'A urethane overlay is shown forming around a structural substrate.', 'Shields frames and stringers from abrasive exposure.', 'Contact is directed onto the overlay rather than bare steel.', f('coating', 'Urethane overlay', 'Protects support structure'), f('substrate', 'Structural profile', 'Retained support')],
+        'protex-rc': ['coat', 'Rubber lining is shown conforming to a structural profile.', 'Protects high-impact and abrasive areas.', 'The protective lining receives contact.', f('coating', 'Rubber lining', 'Impact protection'), f('substrate', 'Structural profile', 'Retained support')],
+        'protex-ptp': ['layer', 'A curved protective cover is formed around a pipe profile.', 'Shields exposed PIPETOP support surfaces.', 'The cover separates the rail from material exposure.', f('cover', 'Curved cover', 'Stringer protection'), f('rail', 'Pipe support', 'Protected structure')],
+        'protex-asp': ['layer', 'An angled protective profile is represented around the support.', 'Protects vulnerable angle-stringer surfaces.', 'The cover shields the underlying angle.', f('cover', 'Angle cover', 'Wear protection'), f('angle', 'Support angle', 'Retained structure')],
+        'stringer-pipe': ['profile', 'The rail and independent ferrule interfaces form a support assembly.', 'Individual ferrules can be replaced in high-wear areas.', 'Mounting points connect modular panels to the supporting rail.', f('rail0-ferrule', 'Replaceable ferrule', 'Targeted maintenance'), f('rail0', 'Round support', 'Panel support')],
+        'stringer-tee': ['profile', 'A web and flange establish the tee profile before mounting features join.', 'Supports demanding feed-end and scalping applications.', 'The structural profile carries the media support interface.', f('rail0-web', 'Tee web', 'Heavy-duty support'), f('rail0-ferrule', 'Mounting interface', 'Media retention')],
+        'stringer-tube': ['profile', 'The tubular section and mounting interfaces are formed; laser cutting is documented.', 'Precise media placement supports deck integration.', 'The tubular rail supports the panel interfaces.', f('rail0-face', 'Tube profile', 'Precise media placement'), f('rail0-ferrule', 'Mounting feature', 'Panel positioning')],
+        'frame-standard': ['frame', 'Side members and crossmembers establish the frame before rails and panels integrate.', 'Complete deck and railing system fitted to OEM screen specifications.', 'The assembled deck supports the modular screening surface.', f('cross', 'Crossmember', 'Support continuity'), f('media', 'Modular media', 'Screening surface')],
+        'frame-xd': ['frame', 'Reinforced structural members form the deck before modular media is installed.', 'Upgraded elements address torsional resistance and wear.', 'The frame carries the screening surface and feed regions.', f('reinforcement', 'Reinforced member', 'Torsional resistance'), f('media', 'Modular deck', 'Screening integration')],
+        'drum-pipe': ['radial', 'Rings and axial rails establish a radial framework; media and internals follow.', 'Multiple media and fastening options support large-format screening.', 'Rotation carries feed through the radial screening system.', f('scroll', 'Internal scroll', 'Material control'), f('panel', 'Radial media', 'Screening surface')],
+        'drum-pro': ['radial', 'A compact radial framework receives modular media and internal components.', 'Suitable for lower-volume screening or constrained spaces.', 'The compact drum illustrates rotary screening.', f('panel', 'Modular media', 'Compact screening'), f('ring', 'Support ring', 'Radial structure')],
+        'acc-huck': ['component', 'A protective cap and fastener are represented as separately formed components.', 'Covers an exposed bolt in the screening assembly.', 'The cover sits over the fastener interface.', f('cap', 'Protective cap', 'Fastener shielding'), f('bolt', 'Bolt', 'Protected interface')],
+        'acc-ceramic': ['component', 'A ceramic cap is represented over the fastener geometry.', 'Provides a protective surface at an exposed connection.', 'The cap intercepts material exposure.', f('cap', 'Ceramic cover', 'Fastener protection'), f('bolt', 'Bolt', 'Protected connection')],
+        'acc-diverter': ['component', 'The directional blade and base are formed as a component study.', 'Redirects material within a screen layout.', 'The raised feature illustrates material diversion.', f('blade', 'Directional blade', 'Flow control'), f('foot', 'Base', 'Mounting surface')],
+        'acc-rail': ['component', 'A strip profile and its attachment interfaces form the study.', 'Supports integration with compatible rail systems.', 'The adapter connects adjacent mounting geometry.', f('strip', 'Adapter profile', 'Interface flexibility'), f('socket', 'Attachment point', 'Panel integration')],
+        'acc-clip': ['component', 'The clip profile and tapered wedge form separately before engagement.', 'Supports retention at a compatible mechanical interface.', 'The wedge engages the clip in a conceptual assembly.', f('wedge', 'Tapered wedge', 'Retention interface'), f('clip', 'Clip', 'Mechanical support')],
+        'acc-snap': ['component', 'A filler block and snap-style attachment form the model.', 'Fills a transition with a compatible snap interface.', 'The block occupies a transition region.', f('filler', 'Transition block', 'Fill interface'), f('attachment', 'Snap feature', 'Compatible retention')],
+        'acc-pin': ['component', 'A filler block and pin-style attachment form the model.', 'Fills a transition with a compatible pin interface.', 'The pin geometry illustrates attachment.', f('filler', 'Transition block', 'Fill interface'), f('attachment', 'Pin feature', 'Compatible retention')],
+        'acc-puller': ['component', 'A handle, shaft and hook form a conceptual tool assembly.', 'Supports pin removal during service.', 'The tool is shown as a service aid, not an operating guide.', f('hook', 'Tool end', 'Pin service'), f('grip', 'Handle', 'Handling interface')],
+        'acc-prostrip': ['component', 'A strip and repeated interface elements form the study.', 'A versatile accessory for configuring the screening setup.', 'The strip is represented as a modular interface.', f('strip', 'Strip profile', 'Configuration flexibility'), f('socket', 'Interface', 'Modular connection')],
+        'acc-kit': ['component', 'The tool and independent inserts form a service inventory.', 'Supports ferrule replacement work.', 'Separate components illustrate a service relationship.', f('insert', 'Ferrule insert', 'Targeted replacement'), f('grip', 'Tool handle', 'Service interface')],
+        'acc-tool': ['component', 'The tool shaft, handle and insert form a mechanical study.', 'Supports ferrule installation.', 'The parts illustrate the tool-to-insert relationship.', f('insert', 'Insert', 'Serviceable connection'), f('shaft', 'Tool shaft', 'Installation interface')]
+    };
+    function get(id) { const p = StrataEco.product(id), r = rows[id]; if (!r)
+        throw Error('Missing story: ' + id); const [process, making, benefit, operation, a, b] = r; return { process, making, benefit, operation, features: b ? [a, b] : [a], processSource: process === 'mold' ? molding : id === 'metal-xpt' ? xpt : p.source, documented: process === 'mold' || id === 'metal-xpt' || id === 'stringer-tube' }; }
+    StrataStory.get = get;
+})(StrataStory || (StrataStory = {}));
+
+"use strict";
+/** RC8-P5: native presentation factory. Millimetres; independent illustrative production lanes.
+ * No renderer, timer, provider, DOM or geometry regeneration at sample time. */
+var StrataFactory;
+(function (StrataFactory) {
+    var A = StrataAdvanced;
+    var E = StrataEco;
+    var D = StrataPresentationDomain;
+    StrataFactory.size = 20500, StrataFactory.period = 22, StrataFactory.rate = 1.3, StrataFactory.cellCount = 3, StrataFactory.poolCapacity = 8, StrataFactory.preRoll = 111;
+    StrataFactory.cadence = StrataFactory.period / (StrataFactory.rate * StrataFactory.cellCount);
+    StrataFactory.reference = 'https://polydeck.com/why-injection-molding-is-better/';
+    StrataFactory.camera = (seconds) => ({ yaw: -.64 + .19 * Math.sin(seconds * .06), pitch: .44 + .055 * Math.sin(seconds * .08), zoom: 1.02, orthographic: true, panX: 0, panY: .03, rootAngle: 0 });
+    StrataFactory.chapters = Object.freeze([
+        { phase: 'tooling', title: 'Precision tooling', text: 'In this illustrative factory, tooling establishes the panel geometry and screening openings. Controlled molding helps produce repeatable parts.', focus: 'factory-A-press', feature: 'Tooling and material formation' },
+        { phase: 'handling', title: 'Concurrent manufacturing', text: 'Robots transfer finished panels while cleared presses begin the next molding operation. Independent, staggered cells illustrate how production can overlap.', focus: 'factory-A-robot', feature: 'Coordinated extraction and transfer' },
+        { phase: 'inspection', title: 'Quality and customer value', text: 'Finished panels move through inspection and downstream handling. Consistent geometry supports modular fit. The machinery and timing are illustrative, not verified Polydeck production specifications.', focus: 'factory-A-inspection', feature: 'Inspection and modular fit' }
+    ]);
+    StrataFactory.chapter = (t, d) => StrataFactory.chapters[Math.min(2, Math.floor(D.clamp(t / d) * 3))];
+    StrataFactory.features = StrataFactory.chapters.map((c, i) => ({ prefix: c.focus, title: c.title, benefit: c.feature, slot: i }));
+    const ease = StrataMotion.ease, phase = (t, a, b) => ease(D.clamp((t - a) / (b - a))), mix = (a, b, u) => a + (b - a) * u;
+    const colors = { steel: [.55, .60, .64], dark: [.13, .18, .21], paint: [.23, .31, .35], yellow: [.88, .57, .08], red: [.68, .055, .07], green: [.12, .69, .34], floor: [.19, .21, .22] };
+    const cache = new Map();
+    const box = (x, y, z) => { const k = [x, y, z].join('/'); const old = cache.get(k); if (old)
+        return old; const mesh = A.box(x, y, z); cache.set(k, mesh); return mesh; };
+    const roller = () => {
+        const k = 'roller-z';
+        const prior = cache.get(k);
+        if (prior)
+            return prior;
+        const raw = E.tube(55, 0, 850, 16), vertices = raw.vertices.slice();
+        for (let i = 0; i < vertices.length; i += 3) {
+            const y = vertices[i + 1], z = vertices[i + 2];
+            vertices[i + 1] = -z;
+            vertices[i + 2] = y - 425;
+        }
+        const mesh = { vertices, indices: raw.indices.slice() };
+        cache.set(k, mesh);
+        return mesh;
+    };
+    // Centered panel geometry is immutable; a single perforated solid shared by all slots.
+    const panelMesh = () => { const k = 'panel'; const prior = cache.get(k); if (prior)
+        return prior; const mesh = StrataCore.mesh({ width: 840, depth: 640, thickness: 65, columns: 7, rows: 5, apertureX: 82, apertureZ: 85, ligament: 32 }); cache.set(k, mesh); return mesh; };
+    const keys = [[0, 0, 2300, 0], [2.5, -1250, 2400, Math.PI / 2], [4, -2300, 1450, Math.PI / 2], [6, -2300, 1450, Math.PI / 2], [8, -1550, 2100, Math.PI / 2], [10, 0, 2300, .65], [13, 1750, 1050, 0], [14, 1750, 1050, 0], [16, 1450, 2100, 0], [21, 0, 2300, 0], [22, 0, 2300, 0]];
+    function sample(absolute, out) { const t = Math.max(0, absolute) % StrataFactory.period; out.time = t; out.cycle = Math.floor(Math.max(0, absolute) / StrataFactory.period); out.platen = 1250 * (1 - phase(t, 10, 11.6) + phase(t, 15, 16.6)); const i = Math.max(1, keys.findIndex(k => t < k[0])), a = keys[i - 1], b = keys[i], u = phase(t, a[0], b[0]); out.toolX = mix(a[1], b[1], u); out.toolY = mix(a[2], b[2], u); out.angle = mix(a[3], b[3], u); out.owner = t < 6 ? 'mold' : t < 14 ? 'robot' : 'conveyor'; return out; }
+    StrataFactory.sample = sample;
+    const initial = () => ({ time: 0, cycle: 0, platen: 1250, toolX: 0, toolY: 0, angle: 0, owner: 'mold' });
+    const integral = (u) => { const x = D.clamp(u); return x * x * x * x * (2.5 + x * (-3 + x)); };
+    function belt(t) { const c = Math.floor(t / StrataFactory.period), q = t - c * StrataFactory.period; return 320 / StrataFactory.rate * (c * (StrataFactory.period - 2) + Math.min(q, 12) + D.clamp(q - 12) - integral(q - 12) + integral(q - 14) + Math.max(0, q - 15)); }
+    StrataFactory.belt = belt;
+    const arrival = 14 + .5 + 4450 / (320 / StrataFactory.rate);
+    const productPose = () => ({ id: -1, owner: 'exit', x: 0, y: 0, angle: 0 });
+    function product(absolute, s, slot, out) {
+        const newest = s.cycle + Number(s.time >= 10), id = newest - (((newest - slot) % StrataFactory.poolCapacity + StrataFactory.poolCapacity) % StrataFactory.poolCapacity);
+        out.id = id;
+        out.angle = 0;
+        out.y = 930;
+        if (id < 0) {
+            out.owner = 'exit';
+            out.x = 12200;
+            return out;
+        }
+        if (id > s.cycle) {
+            out.owner = s.time < 17 ? 'forming' : 'mold';
+            out.x = -2450;
+            out.y = 1450;
+            out.angle = Math.PI / 2;
+            return out;
+        }
+        if (id === s.cycle && s.owner !== 'conveyor') {
+            out.owner = s.owner;
+            out.x = s.owner === 'mold' ? -2450 : s.toolX - 150 * Math.sin(s.angle);
+            out.y = s.owner === 'mold' ? 1450 : s.toolY - 120 * Math.cos(s.angle);
+            out.angle = s.owner === 'mold' ? Math.PI / 2 : s.angle;
+            return out;
+        }
+        const age = (absolute - id * StrataFactory.period - arrival) / StrataFactory.rate, u = D.clamp(age), distance = 320 * u + (130 - 320) * integral(u) + 130 * Math.max(0, age - 1);
+        out.owner = distance >= 6000 ? 'exit' : age >= 0 ? 'inspection' : 'conveyor';
+        out.x = age >= 0 ? 6200 + Math.min(6000, distance) : 1750 + Math.max(0, Math.min(4450, belt(absolute) - belt(id * StrataFactory.period + 14)));
+        return out;
+    }
+    StrataFactory.product = product;
+    const originX = -2800, originY = -1450;
+    const set = (p, x, y, z, angle = 0, sx = 1, sy = 1, sz = 1) => { p.origin[0] = x + originX; p.origin[1] = y + originY; p.origin[2] = z; const a = p.presentation; a.angle = angle; a.scale[0] = sx; a.scale[1] = sy; a.scale[2] = sz; };
+    const add = (parts, id, mesh, c, x, y, z, metal = 0) => { const p = { id, name: id, mesh, origin: [x + originX, y + originY, z], offset: [0, 0, 0], color: colors[c].slice(), metal, rough: metal ? .33 : .65, parent: 'factory', presentation: { pivot: [0, 0, 0], scale: [1, 1, 1], angle: 0 } }; parts.push(p); return p; };
+    class Scene {
+        parts = [];
+        cells = [];
+        elapsed = 0;
+        constructor() {
+            const p = this.parts;
+            add(p, 'factory-floor', box(20000, 120, 13000), 'floor', 2500, -180, 0);
+            [-8500, 8500].forEach(x => [-5300, 5300].forEach(z => add(p, 'factory-column-' + x + '-' + z, box(260, 3500, 260), 'steel', x, 0, z, .7)));
+            [-5300, 5300].forEach(z => add(p, 'factory-overhead-' + z, box(18000, 180, 200), 'steel', 2500, 3500, z, .7));
+            Array.from({ length: StrataFactory.cellCount }, (_, i) => {
+                const z = (i - 1) * 3800, tag = 'factory-' + ['A', 'B', 'C'][i] + '-', mk = (id, m, c, x, y, d = 0, metal = 0) => add(p, tag + id, m, c, x, y, z + d, metal), b = (id, x, y, d, w, h, l, c = 'steel', metal = .7) => mk(id, box(w, h, l), c, x, y, d, metal);
+                b('press-bed', -3850, 0, 0, 4100, 420, 2100, 'paint');
+                b('press-housing', -4800, 420, 0, 1900, 2100, 1900, 'paint');
+                b('press-injection-barrel', -3780, 1300, 0, 1300, 380, 460);
+                b('press-fixed', -2850, 420, 0, 300, 2200, 1720);
+                b('press-tool-fixed', -2600, 1050, 0, 160, 1150, 1100, 'dark');
+                const platen = b('press-moving', -2450, 420, 0, 300, 2200, 1720), rod = b('press-actuator', -3800, 1470, 0, 1100, 160, 160);
+                [-720, 720].forEach(d => [650, 2380].forEach(y => b('press-tie-' + d + '-' + y, -2200, y, d, 2900, 110, 110)));
+                b('press-hopper', -4800, 2520, 0, 650, 650, 650, 'steel');
+                b('press-hopper-neck', -4800, 2420, 0, 260, 120, 260, 'dark');
+                [-1, 1].forEach(d => { b('press-housing-seam-' + d, -4800 + d * 650, 570, 955, 45, 1650, 38, 'dark'); b('press-safety-' + d, -1800, 430, d * 900, 2000, 95, 90, 'yellow', .2); });
+                Array.from({ length: 6 }, (_, j) => b('press-vent-' + j, -5400, 1800 + j * 70, 962, 400, 24, 22, 'dark'));
+                b('press-control', -5400, 1050, 1050, 400, 630, 120, 'dark');
+                b('press-display', -5400, 1470, 1120, 270, 160, 25, 'green', 0);
+                mk('robot-base', E.tube(420, 0, 350, 20), 'dark', 0, 0, 0, .7);
+                mk('robot-shoulder', E.tube(300, 0, 900, 20), 'yellow', 0, 350, 0, .25);
+                const upper = b('robot-upper', 0, 1250, 0, 260, 1000, 260, 'yellow', .25), fore = b('robot-forearm', 0, 1250, 0, 200, 1000, 200, 'yellow', .25), elbow = mk('robot-elbow', E.tube(260, 0, 290, 16), 'steel', 0, 1250, 0, .7), wrist = b('robot-wrist', 0, 0, 0, 350, 190, 300, 'dark'), gripper = b('robot-gripper', 0, 0, 0, 550, 110, 270, 'steel');
+                [-480, 480].forEach(d => { b('conveyor-rail-' + d, 7000, 720, d, 11200, 190, 100); Array.from({ length: 7 }, (_, j) => b('conveyor-leg-' + d + '-' + j, 1750 + j * 1650, 0, d, 110, 720, 110, 'dark')); });
+                // Shared rigid roller geometry, rotating around its own axis in the native instanced renderer.
+                const rollers = Array.from({ length: 48 }, (_, j) => mk('roller-' + j, roller(), 'steel', 1500 + j * 225, 875, 0, .7));
+                [-550, 550].forEach(d => b('inspection-upright-' + d, 6200, 720, d, 160, 1350, 160, 'paint'));
+                b('inspection-head', 6200, 2070, 0, 430, 200, 1300, 'paint');
+                b('inspection-sensor', 6200, 2020, 0, 110, 60, 400, 'green', 0);
+                b('inspection-display', 6200, 1280, 635, 290, 310, 110, 'dark');
+                b('inspection-status', 6200, 1510, 695, 180, 55, 16, 'green', 0);
+                b('drive-motor', 3900, 380, 650, 410, 380, 370, 'paint');
+                b('outfeed-cover', 12400, 1050, 0, 750, 900, 1200, 'dark');
+                const slots = Array.from({ length: StrataFactory.poolCapacity }, (_, j) => mk('panel-' + j, panelMesh(), 'red', 0, -3000, 0));
+                this.cells.push({ pose: initial(), platen, rod, upper, fore, elbow, wrist, gripper, slots, products: slots.map(productPose), z, offset: i * StrataFactory.period / StrataFactory.cellCount, rollers });
+            });
+            this.evaluate(0);
+        }
+        evaluate(seconds) {
+            this.elapsed = seconds;
+            this.cells.forEach(c => {
+                const absolute = StrataFactory.preRoll + Math.max(0, seconds) * StrataFactory.rate + c.offset, s = sample(absolute, c.pose), z = c.z;
+                set(c.platen, -2450 + s.platen, 420, z);
+                set(c.rod, -3800 + 120 * (phase(s.time, 12, 13.5) - phase(s.time, 13.5, 15)), 1470, z);
+                const dx = s.toolX, dy = s.toolY - 1250, r = Math.max(1, Math.hypot(dx, dy)), l = 1680, d = Math.min(r, 2 * l - .001), el = -Math.acos(Math.max(-1, Math.min(1, (d * d - 2 * l * l) / (2 * l * l)))), a = Math.atan2(dy, dx) - Math.atan2(l * Math.sin(el), l + l * Math.cos(el)), ex = l * Math.cos(a), ey = 1250 + l * Math.sin(a);
+                set(c.upper, 0, 1250, z, a - Math.PI / 2, 1, l / 1000, 1);
+                set(c.fore, ex, ey, z, a + el - Math.PI / 2, 1, l / 1000, 1);
+                set(c.elbow, ex, ey - 145, z);
+                set(c.wrist, s.toolX, s.toolY, z, s.angle);
+                set(c.gripper, s.toolX, s.toolY - 100, z, s.angle);
+                c.slots.forEach((p, i) => { const q = product(absolute, s, i, c.products[i]), visible = q.owner !== 'forming' && q.owner !== 'exit'; set(p, q.x, visible ? q.y : -3000, z, q.angle, visible ? 1 : .000001, visible ? 1 : .000001, visible ? 1 : .000001); });
+                c.rollers.forEach((p, i) => { const travel = i < 22 ? belt(absolute) : absolute / StrataFactory.rate * 130; set(p, 1500 + i * 225, 875, z, travel / 55); });
+            });
+            return this.parts;
+        }
+        visibleParts() { return this.parts.filter(p => p.presentation.scale[0] > .00001); }
+        evidence() { return { seconds: this.elapsed, cadence: StrataFactory.cadence, cells: this.cells.map(c => ({ cycle: c.pose.cycle, time: c.pose.time, platen: c.pose.platen, tool: [c.pose.toolX, c.pose.toolY], products: c.products.map(q => ({ ...q })) })), parts: this.parts.length }; }
+    }
+    StrataFactory.Scene = Scene;
+})(StrataFactory || (StrataFactory = {}));
+
+"use strict";
+/** Source-grounded narration compiler. Uses canonical product stories and lifecycle intervals. */
+var StrataVoxProgram;
+(function (StrataVoxProgram) {
+    var E = StrataEco;
+    var S = StrataStory;
+    var D = StrataPresentationDomain;
+    // #region Semantic narration programs
+    const cache = new Map(), slideCache = new WeakMap();
+    let all;
+    const sentence = (s) => s.trim().replace(/\.{2,}/g, '.').replace(/[.]+$/, '') + '.';
+    const make = (s, phase, a, b, text, source, evidence, focus) => Object.freeze({ id: `${s.id}-${s.seconds}-${phase}`, product: s.id, phase, start: s.seconds * a, end: s.seconds * b, text: sentence(text), source, evidence, focus });
+    const feature = (story) => story.features[0];
+    // #region Catalog identities — data, not product-specific animation patches
+    // Canonical model materials and descriptions are illustrative, not certified specifications.
+    const identity = Object.freeze({
+        'poly-dmax': 'a modular polyurethane screening panel designed for high open area',
+        'poly-maxi': 'a modular polyurethane screening panel balancing wear resistance and open area',
+        'poly-eop': 'a polyurethane screening panel with edge-oriented openings for retrofit layouts',
+        'rub-ultra': 'a rubber screening panel designed for high open area',
+        'rub-dmax': 'a narrow-bridge rubber screening panel',
+        'rub-maxi': 'a modular rubber screening panel with wider protective borders',
+        'rub-eop': 'a rubber screening panel with lateral margins for retrofit applications',
+        'rub-xtreme': 'a reinforced, steel-backed rubber screening panel for heavier loads',
+        'arma-ceramic': 'a steel-backed ceramic wear-resistant media system',
+        'arma-rubber': 'a steel-backed rubber media system for impact and abrasion',
+        'metal-xpt': 'a modular welded-wire screening panel with a reinforced polyurethane border',
+        'metal-ultra': 'a modular wire screening panel designed for difficult screening conditions',
+        'metal-pro': 'a profile-wire screening surface designed for drainage and dewatering',
+        'protex-cl': 'a ceramic liner for protecting equipment against abrasive material',
+        'protex-ml': 'a protective wear liner with magnetic mounting',
+        'protex-l': 'a rubber liner for protecting exposed equipment surfaces',
+        'protex-cbl': 'a liner for protecting conveyor-side wear areas',
+        'protex-sl': 'a replaceable side wear liner',
+        'protex-uc': 'a urethane coating for protecting frames and stringers',
+        'protex-rc': 'a rubber coating for shielding structural wear surfaces',
+        'protex-ptp': 'a protective cover for pipe-top stringers',
+        'protex-asp': 'a protective profile for angle stringers',
+        'stringer-pipe': 'a tubular structural rail that supports modular screening media',
+        'stringer-tee': 'a T-section support rail for modular screening panels',
+        'stringer-tube': 'a hollow-section rail that supports modular screening media',
+        'frame-standard': 'a structural screening deck that carries modular screen panels',
+        'frame-xd': 'a reinforced screening frame for supporting modular media',
+        'drum-pipe': 'a cylindrical modular screening system for rotary material separation',
+        'drum-pro': 'a compact cylindrical modular screening system',
+        'acc-huck': 'a protective cap for exposed Huck bolts',
+        'acc-ceramic': 'a ceramic protective cover for exposed Huck bolts',
+        'acc-diverter': 'a raised accessory that redirects material across the screen',
+        'acc-rail': 'an adapter strip for compatible screening rail interfaces',
+        'acc-clip': 'a mechanical clip and wedge assembly for compatible retention points',
+        'acc-snap': 'a transition filler block with a snap-style attachment interface',
+        'acc-pin': 'a transition filler block with a pin-style attachment interface',
+        'acc-puller': 'a service tool for removing screening attachment pins',
+        'acc-prostrip': 'a modular strip accessory for configuring screening interfaces',
+        'acc-kit': 'a service kit for replacing ferrule inserts',
+        'acc-tool': 'a service tool for installing ferrule inserts'
+    });
+    StrataVoxProgram.introduction = (id) => `${E.product(id).name} is ${identity[id]}.`;
+    // Curated spoken assembly explanations use the existing source-referenced feature inventory.
+    const assemblyCopy = Object.freeze({
+        'poly-dmax': 'Narrow bridges separate the openings, leaving more of the panel available for material passage.',
+        'poly-maxi': 'The border and aperture pattern balance material passage with the amount of wear-resistant surface.',
+        'poly-eop': 'Openings near the edge and the attachment layout are important when adapting an existing deck.',
+        'rub-ultra': 'The open rubber surface combines screening openings with the resilient material around them.',
+        'rub-dmax': 'Narrow rubber bridges separate the openings while retaining a modular panel layout.',
+        'rub-maxi': 'The wider rubber borders provide a wear surface around the screening area.',
+        'rub-eop': 'The lateral margins help the panel interface with existing stringer layouts.',
+        'rub-xtreme': 'The steel backplate supports the molded rubber surface when coarse material loads the panel.',
+        'arma-ceramic': 'The ceramic elements form the wear surface, while the backing supports their arrangement.',
+        'arma-rubber': 'The rubber layer receives material contact; the steel backing provides structural support.',
+        'metal-xpt': 'Welded wire forms the screening surface. The reinforced border provides the modular handling interface.',
+        'metal-ultra': 'The flexible wire pattern illustrates the self-cleaning concept, while the border provides modular handling.',
+        'metal-pro': 'Parallel profile wires create drainage slots; supporting members retain their arrangement.',
+        'protex-cl': 'The ceramic wear elements face the material stream, supported by the backing behind them.',
+        'protex-ml': 'The wear layer protects the surface. Magnetic mounting provides a removable interface.',
+        'protex-l': 'A thick rubber layer separates material contact from the underlying equipment surface.',
+        'protex-cbl': 'The side protection and base form an angled interface for conveyor wear areas.',
+        'protex-sl': 'The side wear plate meets the mounting points, establishing a replaceable protection interface.',
+        'protex-uc': 'The urethane overlay follows the structural profile, shielding the support underneath.',
+        'protex-rc': 'The rubber lining conforms to the support, creating a protective surface for impact exposure.',
+        'protex-ptp': 'The curved cover follows the round rail, separating the stringer from abrasive contact.',
+        'protex-asp': 'The protective angle follows the support profile and covers its vulnerable surfaces.',
+        'stringer-pipe': 'Individual ferrules establish mounting points along the round rail for modular screening media.',
+        'stringer-tee': 'The tee web and flange form the rail section, with mounting points supporting media retention.',
+        'stringer-tube': 'The hollow rail carries mounting features that establish precise panel positions on the deck.',
+        'frame-standard': 'Crossmembers connect the frame structure. The rails and media establish the screening surface.',
+        'frame-xd': 'Reinforced members address torsional loading while supporting the modular screening deck.',
+        'drum-pipe': 'Support rings and axial rails carry the modular media. The internal scroll helps control material movement.',
+        'drum-pro': 'Support rings establish the compact radial structure, with modular media around the screening surface.',
+        'acc-huck': 'The cap fits over the exposed fastener, placing a protective surface between material and the connection.',
+        'acc-ceramic': 'The ceramic cover provides a protective contact surface at the exposed fastener interface.',
+        'acc-diverter': 'The raised blade establishes the directional surface, and the base provides its mounting interface.',
+        'acc-rail': 'The adapter profile links compatible rail and panel attachment geometry.',
+        'acc-clip': 'The tapered wedge engages the clip in this illustrative retention assembly.',
+        'acc-snap': 'The filler block occupies a transition region, with a snap feature providing the attachment interface.',
+        'acc-pin': 'The filler block meets the transition region, and the pin feature illustrates how it is retained.',
+        'acc-puller': 'The handle and shaft connect to the tool end used for pin service.',
+        'acc-prostrip': 'The strip profile and its repeated interface features illustrate modular configuration.',
+        'acc-kit': 'The separate ferrule inserts and tool illustrate the components involved in targeted replacement.',
+        'acc-tool': 'The shaft and handle meet the insert interface in this illustrative installation-tool assembly.'
+    });
+    const compact = Object.freeze({
+        'poly-dmax': ['Narrow bridges leave open area.', 'Small particles pass through suitable openings.', 'Open area supports throughput.'],
+        'drum-pipe': ['Modular panels cover the drum.', 'Rotation exposes material to openings.', 'Replaceable panels support maintenance.'],
+        'protex-cl': ['Ceramic forms the wear surface.', 'Material contacts the protective liner.', 'The liner shields equipment.']
+    });
+    function product(s) {
+        const p = E.product(s.id), story = S.get(s.id), f = feature(story), short = s.seconds < 25;
+        const opening = make(s, 'introduction', 0, short ? .32 : .16, StrataVoxProgram.introduction(s.id), p.source, 'reference');
+        const concise = compact[s.id];
+        const formation = make(s, 'manufacturing', .16, .32, `In this illustrated process, ${story.making.charAt(0).toLowerCase() + story.making.slice(1)}`, story.processSource, 'illustrative');
+        const assembly = make(s, 'assembly', .32, .50, short && concise ? concise[0] : assemblyCopy[s.id], p.source, 'reference', f.prefix);
+        const operation = make(s, 'operation', .50, .70, short && concise ? concise[1] : story.operation, p.source, 'illustrative', f.prefix);
+        const customer = make(s, 'customer', .70, .84, short && concise ? concise[2] : story.benefit, p.source, 'reference', f.prefix);
+        return Object.freeze(short ? [opening, assembly, operation, customer] : [opening, formation, assembly, operation, customer]);
+    }
+    // #endregion
+    StrataVoxProgram.welcome = Object.freeze({ id: 'factory-welcome-v1', product: 'factory', phase: 'welcome', start: 0, end: 16, text: 'Welcome to STRATA. From the factory floor to the finished product, discover how industrial screening technology brings material science, engineering, and manufacturing together.', source: StrataFactory.reference, evidence: 'illustrative' });
+    function creative(s) {
+        return Object.freeze([
+            make(s, 'catalog', 0, 1 / 3, 'Original product illustrations form a browsable catalog.', '', 'creative'),
+            make(s, 'comparison', 1 / 3, 2 / 3, 'Technical comparisons make component relationships easier to understand.', '', 'creative'),
+            make(s, 'marketing', 2 / 3, 1, 'Shared geometry supports editorial design and animated product communication.', '', 'creative')
+        ]);
+    }
+    function compile(s) { const resolved = slideCache.get(s); if (resolved)
+        return resolved; const k = `${s.id}|${s.seconds}`; const prior = cache.get(k); if (prior) {
+        slideCache.set(s, prior);
+        return prior;
+    } const result = s.kind === 'product' ? product(s) : s.kind === 'factory' ? Object.freeze(StrataFactory.chapters.map((c, i) => make(s, c.phase, i / 3, (i + 1) / 3, c.text, StrataFactory.reference, 'illustrative', c.focus))) : creative(s); cache.set(k, result); slideCache.set(s, result); return result; }
+    StrataVoxProgram.compile = compile;
+    function at(s, time) { return compile(s).find(c => time >= c.start && time < c.end) ?? null; }
+    StrataVoxProgram.at = at;
+    function catalog() { const slides = [...D.playlist('complete'), ...D.playlist('quick'), ...D.playlist('showcase'), ...D.playlist('creative'), { kind: 'creative', id: 'creative', seconds: 15 }]; return all ?? (all = Object.freeze([...new Map([...slides.flatMap(s => compile(s)), StrataVoxProgram.welcome].map(c => [c.id, c])).values()])); }
+    StrataVoxProgram.catalog = catalog;
+    // #endregion
+})(StrataVoxProgram || (StrataVoxProgram = {}));
+
+"use strict";
+/** RC7: absolute-time manufacturing evaluator. Owns temporary geometry only. */
+var StrataManufacturing;
+(function (StrataManufacturing) {
+    var A = StrataAdvanced;
+    var E = StrataEco;
+    var M = StrataMotion;
+    var S = StrataStory;
+    const smooth = M.ease;
+    /** Exact convex aperture core: bottom and top polygon may differ for tapered apertures. */
+    function coreMesh(ring, height, taper = 1) {
+        const n = ring.length, cx = ring.reduce((s, p) => s + p[0], 0) / n, cz = ring.reduce((s, p) => s + p[1], 0) / n, v = [], idx = [];
+        for (const [y, k] of [[0, taper], [height, 1]])
+            for (const [x, z] of ring)
+                v.push(cx + (x - cx) * k, y, cz + (z - cz) * k);
+        v.push(cx, 0, cz, cx, height, cz);
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n;
+            idx.push(2 * n, i, j, 2 * n + 1, n + j, n + i, i, n + i, n + j, i, n + j, j);
+        }
+        return { vertices: v, indices: idx };
+    }
+    StrataManufacturing.coreMesh = coreMesh;
+    function squareFill(spec) { const xs = StrataCore.axis(spec.width, spec.columns, spec.apertureX, spec.ligament), zs = StrataCore.axis(spec.depth, spec.rows, spec.apertureZ, spec.ligament), parts = [], bounds = []; for (let i = 0; i < xs.length - 1; i++) {
+        for (let j = 0; j < zs.length - 1; j++) {
+            if (i % 2 === 1 && j % 2 === 1)
+                continue;
+            const w = xs[i + 1] - xs[i], d = zs[j + 1] - zs[j];
+            if (w < 1e-8 || d < 1e-8)
+                continue;
+            const p = tool(`fill-${i}-${j}`, A.box(w, spec.thickness, d), [(xs[i] + xs[i + 1]) / 2, 0, (zs[j] + zs[j + 1]) / 2]);
+            p.surfaceDetail = 'canonical';
+            p.presentation.pivot = [-w / 2, 0, 0];
+            parts.push(p);
+            bounds.push([xs[i], xs[i + 1]]);
+        }
+    } return { parts, bounds, left: xs[0], right: xs.at(-1) }; }
+    /** Closed sectors partition each aperture cell; the inner edge is the exact tooling ring.
+     * Group sectors by spatial front to limit draw inventory. No scaled or intersecting cores. */
+    function profileFill(spec) {
+        const xs = StrataCore.axis(spec.width, spec.columns, spec.apertureX, spec.ligament), zs = StrataCore.axis(spec.depth, spec.rows, spec.apertureZ, spec.ligament);
+        const breaks = (a, n) => [a[0], ...Array.from({ length: n - 1 }, (_, i) => (a[2 * i + 2] + a[2 * i + 3]) / 2), a[a.length - 1]];
+        const xb = breaks(xs, spec.columns), zb = breaks(zs, spec.rows), rings = E.panelToolRings(spec), bins = 48;
+        const meshes = Array.from({ length: bins }, () => ({ vertices: [], indices: [] })), h = spec.thickness, taper = spec.shape === 'taper' ? .85 : 1;
+        const left = xb[0], right = xb[xb.length - 1];
+        for (let j = 0; j < spec.rows; j++)
+            for (let i = 0; i < spec.columns; i++) {
+                const ring = rings[j * spec.columns + i], n = ring.length, corners = [[xb[i], zb[j]], [xb[i + 1], zb[j]], [xb[i + 1], zb[j + 1]], [xb[i], zb[j + 1]]];
+                const cx = ring.reduce((sum, v) => sum + v[0], 0) / n, cz = ring.reduce((sum, v) => sum + v[1], 0) / n;
+                const bottom = (v) => [cx + (v[0] - cx) * taper, cz + (v[1] - cz) * taper];
+                // Radial correspondence prevents capsule sectors crossing at straight sides.
+                // Insert a chord point wherever a ray crosses a rectangle corner, retaining the exact opening polygon.
+                const inner = [];
+                const cross = (x, y, u, v) => x * v - y * u;
+                for (let k = 0; k < n; k++) {
+                    const a = ring[k], b = ring[(k + 1) % n], dx = b[0] - a[0], dz = b[1] - a[1], cuts = [0];
+                    for (const corner of corners) {
+                        const rx = corner[0] - cx, rz = corner[1] - cz, den = cross(dx, dz, rx, rz);
+                        if (Math.abs(den) < 1e-12)
+                            continue;
+                        const t = -cross(a[0] - cx, a[1] - cz, rx, rz) / den;
+                        if (t > 1e-8 && t < 1 - 1e-8 && ((a[0] + dx * t - cx) * rx + (a[1] + dz * t - cz) * rz) > 0)
+                            cuts.push(t);
+                    }
+                    cuts.sort((a, b) => a - b);
+                    for (const t of cuts)
+                        inner.push([a[0] + dx * t, a[1] + dz * t]);
+                }
+                const outer = inner.map(([x, z]) => { const dx = x - cx, dz = z - cz, tx = dx > 0 ? (xb[i + 1] - cx) / dx : dx < 0 ? (xb[i] - cx) / dx : Infinity, tz = dz > 0 ? (zb[j + 1] - cz) / dz : dz < 0 ? (zb[j] - cz) / dz : Infinity, t = Math.min(tx, tz); return [cx + dx * t, cz + dz * t]; });
+                for (let k = 0; k < inner.length; k++) {
+                    const l = (k + 1) % inner.length, mean = (outer[k][0] + outer[l][0] + inner[k][0] + inner[l][0]) / 4;
+                    const m = meshes[Math.max(0, Math.min(bins - 1, Math.floor((mean - left) / (right - left) * bins)))], o = m.vertices.length / 3;
+                    const points = [outer[k], outer[l], bottom(inner[l]), bottom(inner[k]), outer[k], outer[l], inner[l], inner[k]];
+                    points.forEach(([x, z], v) => m.vertices.push(x, v < 4 ? 0 : h, z));
+                    const faces = [0, 1, 2, 0, 2, 3, 4, 7, 6, 4, 6, 5, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 1, 5, 6, 1, 6, 2, 0, 3, 7, 0, 7, 4];
+                    m.indices.push(...faces.map(x => x + o));
+                }
+            }
+        const parts = [], bounds = [];
+        meshes.forEach((mesh, i) => { if (!mesh.indices.length)
+            return; parts.push({ ...tool(`fill-sector-${i}`, mesh, [0, 0, 0]), surfaceDetail: 'canonical' }); bounds.push([left + (right - left) * i / bins, left + (right - left) * (i + 1) / bins]); });
+        return { parts, bounds, left, right, discrete: true };
+    }
+    StrataManufacturing.profileFill = profileFill;
+    function operationsFor(process, a) {
+        const ops = [];
+        const add = (id, mesh, home, kind, start, end, length, color = [.76, .64, .40]) => { const p = tool(id, mesh, [...home]); p.color = color; p.surfaceDetail = kind === 'cut-side' || kind === 'cut-stock' || kind === 'bore-stock' || kind === 'bore-wall' ? 'canonical' : 'chamfer'; ops.push({ part: p, kind, start, end, home, length }); };
+        if (process === 'profile') {
+            // Representative drilled annular insert, with an actual through-bore growing axially into stock.
+            const f = a.parts.find(p => p.id.includes('ferrule'));
+            if (f) {
+                const o = [f.origin[0], f.origin[1] + a.size * .13, f.origin[2]], h = 10;
+                add('bore-wall', E.tube(12, 6, h, 24), o, 'bore-wall', .20, .49, h);
+                add('bore-stock', E.tube(12, 0, h, 24), o, 'bore-stock', .20, .49, h);
+                add('drill-bit', E.tube(5.5, 0, 26, 12), [o[0], o[1] + h, o[2]], 'drill', .15, .54, h, [.75, .77, .78]);
+            }
+            // Representative slot-cut coupon: full width stock minus a progressively removed strip.
+            const length = a.size * .38, width = a.size * .13, gap = width * .26, thick = Math.max(2, a.size * .012), x = -a.size * .30, y = a.size * .13, z = -a.size * .19;
+            for (const sign of [-1, 1])
+                add('cut-side' + sign, A.box((width - gap) / 2, thick, length), [x + sign * (width + gap) / 4, y, 0], 'cut-side', .03, .49, length, [.57, .60, .63]);
+            add('cut-stock', A.box(gap, thick, length), [x, y, 0], 'cut-stock', .03, .49, length, [.57, .60, .63]);
+            add('cut-head', A.box(gap * .72, thick * 3, gap * .72), [x, y + thick, z], 'toolpath', .03, .49, length, [.86, .63, .24]);
+        }
+        if (process === 'mold') {
+            const media = a.parts.find(p => p.id === 'media');
+            if (media) {
+                const v = media.mesh.vertices;
+                let xmin = Infinity, xmax = -Infinity, zmax = -Infinity, top = 0;
+                for (let i = 0; i < v.length; i += 3) {
+                    xmin = Math.min(xmin, v[i]);
+                    xmax = Math.max(xmax, v[i]);
+                    top = Math.max(top, v[i + 1]);
+                    zmax = Math.max(zmax, v[i + 2]);
+                }
+                const w = xmax - xmin, z = zmax + Math.max(14, a.size * .06), g = Math.max(3, a.size * .012), y = top + Math.max(9, a.size * .045), rgb = [.72, .75, .76];
+                add('gauge-beam', A.box(w + g * 8, g, g * 2), [(xmin + xmax) / 2, y, z], 'gauge', .80, .95, w, rgb);
+                for (const side of [-1, 1])
+                    add('gauge-jaw' + side, A.box(g, y + g, g * 3), [side < 0 ? xmin - g / 2 : xmax + g / 2, 0, z - g], 'gauge', .80, .95, w, rgb);
+            }
+        }
+        if (process === 'wire' || process === 'frame' || process === 'radial') {
+            const candidates = a.parts.filter(p => /^(tie|cross|ring)/.test(p.id)).slice(0, 10);
+            for (const [i, p] of candidates.entries()) {
+                const q = p.origin, span = process === 'wire' ? a.size * .42 : a.size * .19;
+                add('join-seam-' + i, A.box(span, 2.4, 2.4), [q[0], q[1] + (process === 'wire' ? 7 : 12), q[2]], 'seam', .37 + i * .014, .65 + i * .014, span, [.65, .49, .32]);
+            }
+        }
+        return ops;
+    }
+    const operationEvaluators = {
+        seam: (o, q) => { const pose = o.part.presentation; pose.pivot[0] = -o.length / 2; pose.scale[0] = Math.max(.001, q); },
+        toolpath: (o, q) => { o.part.origin[2] += o.length * q; },
+        'bore-wall': (o, q) => { o.part.presentation.scale[1] = Math.max(.001, q); o.part.origin[1] += o.length * (1 - q); },
+        'bore-stock': (o, q) => { o.part.presentation.scale[1] = Math.max(.001, 1 - q); },
+        drill: (o, q) => { o.part.origin[1] -= o.length * Math.sin(Math.PI * q); },
+        'cut-stock': (o, q) => { const pose = o.part.presentation; pose.pivot[2] = o.length / 2; pose.scale[2] = Math.max(.001, 1 - q); },
+        gauge: (o, q, size) => { o.part.origin[2] += size * .20 * (1 - q); },
+        'cut-side': () => { }, 'cut-slug': () => { }, 'wire-feed': () => { }
+    };
+    function evaluateOperations(plan, t, out) { plan.operations.forEach(op => { const { part: p, home, start, end, kind } = op; if (t < start || t >= Math.min(kind === 'gauge' ? .96 : .86, end + .09))
+        return; const pose = p.presentation; p.origin[0] = home[0]; p.origin[1] = home[1]; p.origin[2] = home[2]; pose.scale[0] = pose.scale[1] = pose.scale[2] = 1; pose.angle = 0; operationEvaluators[kind](op, smooth((t - start) / (end - start)), plan.size); out.push(p); }); }
+    // #endregion
+    function stage(t) { const m = StrataSpatial.mold; return Number(t >= m.fill) + Number(t >= m.release) + Number(t >= m.inspect); }
+    StrataManufacturing.stage = stage;
+    StrataManufacturing.stageNames = ['Prepare tooling & stock', 'Form the product', 'Release & finish', 'Inspection & finished product'];
+    const clone = (p) => ({ ...p, origin: [...p.origin], offset: [0, 0, 0], presentation: { pivot: [0, 0, 0], scale: [1, 1, 1], angle: 0 } });
+    function tool(id, mesh, origin) { return { id: 'mfg-' + id, name: id, mesh, origin, offset: [0, 0, 0], color: [.48, .52, .55], metal: .8, rough: .4, parent: 'manufacturing', presentation: { pivot: [0, 0, 0], scale: [1, 1, 1], angle: 0 } }; }
+    function rank(p, process) { const id = p.id; switch (process) {
+        case 'wire': return id.startsWith('border') ? 2 : id.startsWith('tie') ? 1 : 0;
+        case 'layer': return /^(backing|substrate|rail|angle)/.test(id) ? 0 : /^(bond|magnet)/.test(id) ? 1 : 2;
+        case 'coat': return id.startsWith('substrate') ? 0 : 1;
+        case 'profile': return /ferrule|pin/.test(id) ? 1 : 0;
+        case 'frame': return /^(side|cross|reinforcement)/.test(id) ? 0 : id.startsWith('stringer') ? 1 : 2;
+        case 'radial': return id.startsWith('ring') ? 0 : id.startsWith('rail') ? 1 : 2;
+        case 'component': return /^(shaft|bolt|foot|clip-base|strip|filler|handle)/.test(id) ? 0 : 1;
+        case 'mold': return 1;
+    } }
+    function compile(id, a, shape = 'square') {
+        const process = S.get(id).process, size = a.size, items = a.parts.map(p => { const axis = p.id.startsWith('tie') ? 0 : p.id.includes('ferrule') || p.id.includes('pin') ? 1 : 2; const minimum = p.mesh.vertices.reduce((m, v, i) => i % 3 === axis ? Math.min(m, v) : m, Infinity); return { part: clone(p), home: [...p.origin], stage: rank(p, process), tool: false, axis, minimum }; });
+        let fill;
+        if (process === 'mold') {
+            const spec = E.panelTeachingSpec(id, shape);
+            fill = shape === 'square' ? squareFill(spec) : profileFill(spec);
+            const media = a.parts.find(p => p.id === 'media');
+            if (media && fill)
+                for (const p of fill.parts) {
+                    p.color = media.color;
+                    p.metal = media.metal;
+                    p.rough = media.rough;
+                }
+            const w = spec.width, d = spec.depth, h = spec.thickness;
+            const add = (p) => items.push({ part: p, home: [...p.origin], stage: 0, tool: true });
+            // Exact square aperture cores from the very same panel specification. Parting plates and side walls are illustrative.
+            add(tool('lower-platen', A.box(w + 36, 12, d + 36), [0, -12, 0]));
+            for (const [i, ring] of E.panelToolRings(spec).entries()) {
+                add(tool('core-' + i, coreMesh(ring, h, shape === 'taper' ? .85 : 1), [0, 0, 0]));
+            }
+            for (const k of [-1, 1]) {
+                add(tool('wall-x' + k, A.box(12, h, d + 24), [k * (w / 2 + 6), 0, 0]));
+                add(tool('wall-z' + k, A.box(w, h, 12), [0, 0, k * (d / 2 + 6)]));
+            }
+            // The removable front half is an editorial cutaway, not a claim that the mold opens during injection.
+            add(tool('upper-platen-back', A.box(w + 36, 12, (d + 36) / 2), [0, h, -(d + 36) / 4]));
+            add(tool('upper-platen-front', A.box(w + 36, 12, (d + 36) / 2), [0, h, (d + 36) / 4]));
+            add(tool('feed-nozzle', E.tube(9, 3, 35, 16), [0, h + 12, -(d + 36) / 4]));
+            // Representative press frame, deliberately compact and behind the cutaway. No proprietary machine model.
+            const beam = Math.max(8, size * .04), back = -(d / 2 + 30), height = h + size * .27;
+            const machine = (id, mesh, origin) => { const p = tool(id, mesh, origin); p.color = [.27, .31, .34]; p.metal = .7; add(p); };
+            machine('press-bed', A.box(w + 64, beam, d + 70), [0, -12 - beam, 0]);
+            for (const sign of [-1, 1])
+                machine('press-column' + sign, A.box(beam, height + beam, beam), [sign * (w / 2 + 27), -12, back]);
+            machine('press-head', A.box(w + 64, beam, beam * 2), [0, height - 12, back]);
+            machine('press-actuator', E.tube(beam * .7, 0, Math.max(8, size * .10), 20), [0, h + 16, back]);
+            const guide = E.tube(beam * .22, 0, h + size * .19, 20), mount = A.box(beam * .85, beam * .26, beam * .85);
+            [-1, 1].forEach(sign => { const x = sign * (w / 2 + 26), z = d / 2 + 23; machine('press-guide-' + sign, guide, [x, -12, z]); machine('press-guide-mount-' + sign, mount, [x, -12 - beam * .26, z]); });
+        }
+        else { // Generic production fixture, deliberately not represented as proprietary tooling.
+            const width = size * .76;
+            for (const k of [-1, 1])
+                addFixture(k);
+            function addFixture(k) { const p = tool('fixture-' + k, A.box(width, size * .025, size * .055), [0, -size * .30, k * size * .28]); items.push({ part: p, home: [...p.origin], stage: 0, tool: true }); }
+        }
+        const parts = items.map(x => x.part), plan = { id, size, process, items, parts, first: [], fill, operations: operationsFor(process, a), execution: compileExecution(items, process, size, fill) };
+        plan.first = evaluate(plan, 0).slice();
+        return plan;
+    }
+    StrataManufacturing.compile = compile;
+    const lift = (p, _home, t, size, release) => { p.origin[1] += size * (.19 * (1 - smooth(t / .18)) + .75 * release); };
+    const toolPolicies = {
+        upper: lift,
+        'front-upper': (p, home, t, size, release) => { lift(p, home, t, size, release); p.origin[2] += size * .62 * smooth((t - .12) / .13); },
+        'wall-x': (p, home, _t, size, release) => { p.origin[0] += Math.sign(home[0]) * size * .75 * release; },
+        'wall-z': (p, home, t, size, release) => { p.origin[2] += Math.sign(home[2]) * size * .75 * release + (home[2] > 0 ? size * .60 * smooth((t - .12) / .13) : 0); },
+        lower: (p, _home, _t, size, release) => { p.origin[1] -= size * .8 * release; }
+    };
+    function toolPolicy(id) { return id.includes('upper') || id.includes('nozzle') ? (id.includes('front') ? 'front-upper' : 'upper') : id.includes('wall-x') ? 'wall-x' : id.includes('wall-z') ? 'wall-z' : 'lower'; }
+    function reset(item) { const p = item.part, pose = p.presentation; pose.scale.fill(1); pose.angle = 0; p.origin[0] = item.home[0]; p.origin[1] = item.home[1]; p.origin[2] = item.home[2]; }
+    const axial = (item, q, size) => { const p = item.part, pose = p.presentation, axis = item.axis; pose.pivot.fill(0); pose.pivot[axis] = item.minimum; pose.scale[axis] = Math.max(item.stage === 0 ? .20 : .001, q); p.origin[1] += Number(item.stage > 0) * size * .16 * (1 - q); };
+    const layered = (item, q, size) => { const p = item.part; p.presentation.scale[1] = Math.max(item.stage === 0 ? .22 : .001, q); p.origin[1] += Number(item.stage !== 0) * size * .13 * (1 - q); };
+    const assembly = (d) => (item, q, size) => { const p = item.part, home = item.home; p.presentation.scale.fill(Math.max(item.stage === 0 ? .28 : .001, q)); p.origin[0] = home[0] * (1 + (d - 1) * (1 - q)); p.origin[1] = home[1] + size * .12 * (1 - q); p.origin[2] = home[2] * (1 + .2 * (1 - q)); };
+    const productPolicies = { mold: (item, q) => { item.part.presentation.scale[1] = Math.max(.001, q); }, wire: axial, profile: axial, layer: layered, coat: layered, frame: assembly(1.15), radial: assembly(1.28), component: assembly(1.15) };
+    function compileExecution(items, process, size, fill) {
+        return items.map(item => {
+            const { part: p, stage: s, home } = item;
+            // Compile-time policy decision; the runtime never reclassifies IDs.
+            if (item.tool) {
+                const apply = toolPolicies[toolPolicy(p.id)];
+                return (t, out) => { reset(item); if (t >= .96)
+                    return; apply(p, home, t, size, smooth((t - .58) / .38)); out.push(p); };
+            }
+            const start = process === 'mold' ? .21 : s === 0 ? 0 : s === 1 ? .24 : .40, end = process === 'mold' ? .58 : s === 0 ? .28 : s === 1 ? .56 : .76;
+            const evaluator = productPolicies[process], apply = process === 'mold' && fill ? () => { } : evaluator;
+            const publish = (q, out) => { apply(item, q, size); out.push(p); };
+            const formed = process === 'mold' && p.id === 'media' && fill ? (q, out) => {
+                if (q >= 1) {
+                    publish(q, out);
+                    return;
+                }
+                const front = fill.left + (fill.right - fill.left) * q;
+                // Ordered filling cells preserve canonical partitions and identity.
+                fill.parts.forEach((cell, i) => { const [lo, hi] = fill.bounds[i]; if (front <= lo || (fill.discrete && front < hi))
+                    return; cell.presentation.scale[0] = fill.discrete ? 1 : Math.min(1, (front - lo) / (hi - lo)); out.push(cell); });
+            } : publish;
+            return (t, out) => { reset(item); if (t < start)
+                return; formed(smooth((t - start) / (end - start)), out); };
+        });
+    }
+    /** No mesh generation, role discovery, or independent clock during evaluation. */
+    function evaluate(plan, t) { const tick = Math.max(0, Math.min(1, t)), out = []; plan.execution.forEach(apply => apply(tick, out)); evaluateOperations(plan, tick, out); return out; }
+    StrataManufacturing.evaluate = evaluate;
+    // #endregion
+    function initial(id, a) { return evaluate(compile(id, a), 0); }
+    StrataManufacturing.initial = initial;
+    function cue(t, duration) { const p = Math.max(0, Math.min(1, t / duration)); const q = StrataSpatial.phase; return { manufacturing: p < q.product, progress: Math.min(1, p / q.product), post: 1 - .66 * Math.sin(Math.PI * Math.max(0, Math.min(1, (p - q.product) / (q.operation - q.product)))) ** 2, phase: Number(p >= q.product) + Number(p >= q.operation) + Number(p >= q.customer) + Number(p >= q.exit) }; }
+    StrataManufacturing.cue = cue;
+})(StrataManufacturing || (StrataManufacturing = {}));
+
+"use strict";
+/** RC8-P1.1: pose-independent editorial lanes, persistent semantic attachments. */
+var StrataAnnotations;
+(function (StrataAnnotations) {
+    var R = StrataRender;
+    function project(v, c, size, w, h) { const a = c.rootAngle ?? 0, cs = Math.cos(a), sn = Math.sin(a), xx = v[0] * cs - v[1] * sn, yy = v[0] * sn + v[1] * cs, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch), x = xx * cy - v[2] * sy, z = xx * sy + v[2] * cy, y = yy * cp - z * sp, d = yy * sp + z * cp, scale = c.zoom * 1.75 / size, div = 1 + (c.projectionBlend ?? (c.orthographic ? 0 : 1)) * (Math.max(.25, 1 - d * scale * .46) - 1); return [w / 2 + (x * scale / div * h + c.panX * w) / 2, h / 2 - (y * scale / div + c.panY) * h / 2, d / div]; }
+    StrataAnnotations.project = project;
+    const localLandmarks = new WeakMap();
+    function landmark(p, feature) { let m = localLandmarks.get(p.mesh); if (!m) {
+        m = new Map();
+        localLandmarks.set(p.mesh, m);
+    } const key = feature.prefix + '|' + feature.title; const prior = m.get(key); if (prior)
+        return prior; const v = p.mesh.vertices; let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity; for (let i = 0; i < v.length; i += 3) {
+        minX = Math.min(minX, v[i]);
+        maxX = Math.max(maxX, v[i]);
+        minY = Math.min(minY, v[i + 1]);
+        maxY = Math.max(maxY, v[i + 1]);
+        minZ = Math.min(minZ, v[i + 2]);
+        maxZ = Math.max(maxZ, v[i + 2]);
+    } const target = [minX + (maxX - minX) * .72, maxY, minZ + (maxZ - minZ) * .73]; let index = 0, score = Infinity; for (let i = 0; i < v.length; i += 3) {
+        const d = ((v[i] - target[0]) / Math.max(1, maxX - minX)) ** 2 + ((v[i + 1] - target[1]) / Math.max(1, maxY - minY)) ** 2 + ((v[i + 2] - target[2]) / Math.max(1, maxZ - minZ)) ** 2;
+        if (d < score) {
+            index = i / 3;
+            score = d;
+        }
+    } const a = { index, vertex: v.slice(index * 3, index * 3 + 3) }; m.set(key, a); return a; }
+    // #region Stable editorial layout
+    let measure;
+    const widths = new Map();
+    function textWidth(s, font) { const key = font + '|' + s, prior = widths.get(key); if (prior !== undefined)
+        return prior; if (measure === undefined)
+        measure = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d'); const value = measure ? (measure.font = `600 ${font}px system-ui,sans-serif`, measure.measureText(s).width) : s.length * font * .59; if (widths.size >= 512)
+        widths.clear(); widths.set(key, value); return value; }
+    StrataAnnotations.steady = Object.freeze({ text: 1, connection: 1 });
+    StrataAnnotations.transitionWidth = (duration) => Math.min(.24, duration * .012);
+    function ramp(value) { const t = Math.max(0, Math.min(1, value)); return t * t * (3 - 2 * t); }
+    StrataAnnotations.ramp = ramp;
+    function intervalOpacity(time, start, end, fadeIn, fadeOut, width) {
+        const a = fadeIn === 0 ? 1 : ramp((time - start) / width), b = fadeOut === 0 ? 1 : ramp((end - time) / width);
+        return Math.min(a, b);
+    }
+    StrataAnnotations.intervalOpacity = intervalOpacity;
+    const featureKey = (f) => f?.prefix ?? '';
+    StrataAnnotations.featureSlot = (f, index) => f.slot ?? index;
+    const inSlot = (features, slot) => features?.find((f, i) => StrataAnnotations.featureSlot(f, i) === slot);
+    const copyKey = (f) => f ? `${f.prefix}|${f.title}|${f.benefit}` : '';
+    /** Pure sequential handover: no frame history, no wall clock, no interpolation between unrelated surfaces. */
+    function envelopes(cues, time, duration, reduced = false) {
+        const index = cues.findIndex(c => time >= c.start && time < c.end), cue = cues[index];
+        if (!cue)
+            return [];
+        const previous = cues[index - 1], next = cues[index + 1], width = StrataAnnotations.transitionWidth(duration);
+        return Array.from({ length: 3 }, (_, i) => {
+            const f = inSlot(cue.features, i);
+            if (!f)
+                return StrataAnnotations.steady;
+            const a = inSlot(previous?.features, i), b = inSlot(next?.features, i);
+            const text = intervalOpacity(time, cue.start, cue.end, Number(copyKey(a) !== copyKey(f)), Number(copyKey(b) !== copyKey(f)), width);
+            const connection = intervalOpacity(time, cue.start, cue.end, Number(previous?.scope !== cue.scope || featureKey(a) !== featureKey(f)), Number(next?.scope !== cue.scope || featureKey(b) !== featureKey(f)), width);
+            return reduced ? StrataAnnotations.steady : { text, connection };
+        });
+    }
+    StrataAnnotations.envelopes = envelopes;
+    /** Wrap on natural word boundaries, with a compact ellipsis only when the fixed slot is exhausted. */
+    function wrapLabel(value, font, width, maxLines, measureWidth = textWidth) {
+        const words = value.trim().split(/\s+/), lines = [];
+        let line = '';
+        for (const word of words) {
+            const candidate = line ? `${line} ${word}` : word;
+            if (measureWidth(candidate, font) <= width) {
+                line = candidate;
+                continue;
+            }
+            if (line)
+                lines.push(line);
+            line = word;
+            if (measureWidth(line, font) > width) {
+                let cut = line.length;
+                while (cut > 1 && measureWidth(line.slice(0, cut) + '…', font) > width)
+                    cut--;
+                line = line.slice(0, cut) + '…';
+            }
+        }
+        if (line)
+            lines.push(line);
+        if (lines.length <= maxLines)
+            return lines;
+        const result = lines.slice(0, maxLines);
+        let tail = result[maxLines - 1];
+        while (tail.length > 1 && measureWidth(tail + '…', font) > width)
+            tail = tail.slice(0, -1);
+        result[maxLines - 1] = tail.replace(/…$/, '') + '…';
+        return result;
+    }
+    StrataAnnotations.wrapLabel = wrapLabel;
+    function crosses(a, b, c, d) { const cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]); return cross(a, b, c) * cross(a, b, d) < -1e-7 && cross(c, d, a) * cross(c, d, b) < -1e-7; }
+    function routeCrosses(a, b) { for (let i = 1; i < a.length; i++)
+        for (let j = 1; j < b.length; j++)
+            if (crosses(a[i - 1], a[i], b[j - 1], b[j]))
+                return true; return false; }
+    StrataAnnotations.routeCrosses = routeCrosses;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const sideFor = [1, -1, 1];
+    const partFor = (f, inventory) => inventory.find(p => p.id === f.prefix) ?? inventory.find(p => p.id.startsWith(f.prefix));
+    /** The inventory is the complete, stable scene domain, not the current visible subset.
+     * No pose-dependent lane ranking, label reordering, or replacement of a missing landmark.
+     * A hidden/outside landmark retains its label; an occluded one uses a subdued dashed leader.
+     * Limits are a viewport policy only; the full semantic feature list remains in the story.
+     */
+    function layout(features, parts, cam, size, w, h, section = false, visible, inventory = parts) {
+        if (w < 180 || h < 145)
+            return [];
+        const compact = w < 470 || h < 300, fontSize = compact ? 10 : 12, detailSize = compact ? 9 : 10;
+        const lanes = [64, h - 49, h * .52], limit = h >= 250 ? 3 : 2;
+        return features.slice(0, limit).map((feature, i) => {
+            const side = sideFor[i], ex = side === 1 ? w - 14 : 14, ey = lanes[i], maxWidth = w - 32;
+            const labelWidth = Math.min(maxWidth, Math.max(textWidth(feature.title, fontSize), textWidth(feature.benefit, detailSize)) + 4);
+            const bounds = [side === 1 ? ex - labelWidth : ex, ey - 31, side === 1 ? ex : ex + labelWidth, ey + 3];
+            const bound = partFor(feature, inventory), lm = bound ? landmark(bound, feature) : undefined;
+            const p = bound ? parts.find(p => p.id === bound.id && p.mesh === bound.mesh) : undefined;
+            const q = p && lm ? R.localPoint(p, ...lm.vertex).map((x, k) => x + p.origin[k]) : undefined;
+            const projected = q ? project(q, cam, size, w, h) : undefined;
+            const [x, y, z] = projected ?? [ex, ey, 0];
+            const edge = Math.min(x - 8, w - 8 - x, y - 28, h - 20 - y);
+            const attachment = !q ? 'unavailable' : edge <= 0 ? 'outside' : (section && q[2] > 0) || (visible && !visible(x, y, z)) ? 'occluded' : 'visible';
+            // Route topology never changes with pose: only its first two vertices follow the anchor.
+            // Starting at the exact projected landmark avoids artificial lag or detached nodes.
+            const first = x, approach = clamp(side === 1 ? bounds[0] - 8 : bounds[2] + 8, 8, w - 8), elbow = first + (approach - first) * .55;
+            const route = [[first, y], [elbow, y], [approach, ey], [ex, ey]];
+            const path = `M${first.toFixed(2)} ${y.toFixed(2)} L${elbow.toFixed(2)} ${y.toFixed(2)} L${approach} ${ey} H${ex}`;
+            const lineOpacity = ({ visible: 1, occluded: .38, outside: 0, unavailable: 0 })[attachment] * clamp(edge / 12, 0, 1);
+            return { feature, x, y, endX: ex, endY: ey, side, path, bounds, anchorId: bound && lm ? `${bound.id}:${lm.index}` : `unbound:${feature.prefix}`, route, attachment, lineOpacity, labelWidth, fontSize, detailSize };
+        });
+    }
+    StrataAnnotations.layout = layout;
+    const zeroInsets = { top: 0, bottom: 0 };
+    function guide(features, inventory, w, h, insets = zeroInsets) {
+        const left = insets.left ?? 0, right = insets.right ?? 0, usable = w - left - right, top = insets.top, available = Math.max(0, h - top - insets.bottom), compact = w < 470 || available < 300, tight = available < 230, fontSize = compact ? 13 : 16, detailSize = compact ? 11 : 13;
+        // All content shares the same fixed-size editorial lanes. No content-dependent elbows.
+        const height = tight ? 46 : compact ? 80 : 92;
+        const lanes = [top + (tight ? 72 : height + 31), top + available - 54, top + available * .53 + height * .40], limit = available >= 365 ? 3 : 2;
+        const labelWidth = Math.max(20, Math.min(compact ? 174 : 245, Math.floor((usable - 36) * .46)));
+        return (w < 180 || available < 145 ? [] : features.map((feature, i) => ({ feature, i: StrataAnnotations.featureSlot(feature, i) })).filter(x => x.i < limit)).map(({ feature, i }) => {
+            const side = sideFor[i], margin = i === 2 || h < 300 ? 52 : 14, ex = side === 1 ? w - Math.max(margin, right) : Math.max(margin, left), ey = lanes[i];
+            const actualWidth = Math.min(labelWidth, Math.max(20, usable - 28));
+            const bounds = [side === 1 ? ex - actualWidth : ex, ey - height, side === 1 ? ex : ex + actualWidth, ey + 4];
+            const bound = partFor(feature, inventory), lm = bound ? landmark(bound, feature) : undefined;
+            const x = side === 1 ? w * .58 : w * .42, y = ey + 9, elbow = side === 1 ? bounds[0] - 8 : bounds[2] + 8;
+            const route = [[x, y], [elbow, ey], [ex, ey]];
+            return { feature, x, y, endX: ex, endY: ey, side, path: `M${x} ${y} L${elbow} ${ey} H${ex}`, bounds, anchorId: bound && lm ? `${bound.id}:${lm.index}` : `unbound:${feature.prefix}`, route, attachment: 'reference', lineOpacity: 1, labelWidth: actualWidth, fontSize, detailSize };
+        });
+    }
+    StrataAnnotations.guide = guide;
+    const inside = (p, r) => p[0] > r[0] && p[0] < r[2] && p[1] > r[1] && p[1] < r[3];
+    function crossesRegion(a, b, r) {
+        // Open rectangle intersection; routes may touch the protected boundary.
+        const lo = [r[0] + .01, r[1] + .01], hi = [r[2] - .01, r[3] - .01];
+        let first = 0, last = 1;
+        for (let k = 0; k < 2; k++) {
+            const d = b[k] - a[k];
+            if (Math.abs(d) < 1e-9) {
+                if (a[k] <= lo[k] || a[k] >= hi[k])
+                    return false;
+                continue;
+            }
+            const x = (lo[k] - a[k]) / d, y = (hi[k] - a[k]) / d;
+            first = Math.max(first, Math.min(x, y));
+            last = Math.min(last, Math.max(x, y));
+        }
+        return first < last;
+    }
+    StrataAnnotations.crossesRegion = crossesRegion;
+    const visibleSegment = (a, b, obstacles, origin) => obstacles.every(r => (origin === 'anchor' && inside(a, r)) || !crossesRegion(a, b, r));
+    function compileRoute(elbow, obstacles, w, h) {
+        const nodes = [elbow, ...obstacles.flatMap(r => [[r[0] - 2, r[1] - 2], [r[2] + 2, r[1] - 2], [r[2] + 2, r[3] + 2], [r[0] - 2, r[3] + 2]]).filter(p => p[0] >= 2 && p[0] <= w - 2 && p[1] >= 2 && p[1] <= h - 2 && !obstacles.some(r => inside(p, r)))];
+        const n = nodes.length, distance = new Float64Array(n).fill(Infinity), next = new Int16Array(n).fill(-1), visited = new Uint8Array(n);
+        distance[0] = 0;
+        for (let k = 0; k < n; k++) {
+            let i = -1, best = Infinity;
+            for (let j = 0; j < n; j++)
+                if (!visited[j] && distance[j] < best) {
+                    i = j;
+                    best = distance[j];
+                }
+            if (i < 0)
+                break;
+            visited[i] = 1;
+            for (let j = 1; j < n; j++) {
+                if (visited[j] || !visibleSegment(nodes[i], nodes[j], obstacles, 'route'))
+                    continue;
+                const d = best + Math.hypot(nodes[i][0] - nodes[j][0], nodes[i][1] - nodes[j][1]);
+                if (d < distance[j]) {
+                    distance[j] = d;
+                    next[j] = i;
+                }
+            }
+        }
+        return { nodes, obstacles, distance, next };
+    }
+    StrataAnnotations.compileRoute = compileRoute;
+    function routeAnchor(anchor, elbow, terminal, plan) {
+        if (!plan || visibleSegment(anchor, elbow, plan.obstacles, 'anchor'))
+            return [anchor, elbow, terminal];
+        let best = Infinity, chosen = -1;
+        for (let i = 1; i < plan.nodes.length; i++) {
+            const q = plan.nodes[i], score = Math.hypot(anchor[0] - q[0], anchor[1] - q[1]) + plan.distance[i];
+            if (score < best && visibleSegment(anchor, q, plan.obstacles, 'anchor')) {
+                best = score;
+                chosen = i;
+            }
+        }
+        // Exact surface endpoints win over fabricated connections when no path exists.
+        if (chosen < 0)
+            return [anchor, elbow, terminal];
+        const route = [anchor];
+        for (let i = chosen; i > 0; i = plan.next[i])
+            route.push(plan.nodes[i]);
+        route.push(elbow, terminal);
+        return route;
+    }
+    StrataAnnotations.routeAnchor = routeAnchor;
+    const plans = new WeakMap();
+    const recentPlans = new WeakMap();
+    const centroidScratch = new Float64Array(3);
+    function centroid(mesh, i) {
+        const v = mesh.vertices, j = mesh.indices, k = i * 3, a = j[k] * 3, b = j[k + 1] * 3, c = j[k + 2] * 3, r = R.morphFor(mesh)?.spatial;
+        if (r?.sample && r.materialized !== r.sample) {
+            const out = [0, 0, 0];
+            R.readVertex(mesh, a, centroidScratch);
+            out[0] = centroidScratch[0];
+            out[1] = centroidScratch[1];
+            out[2] = centroidScratch[2];
+            R.readVertex(mesh, b, centroidScratch);
+            out[0] += centroidScratch[0];
+            out[1] += centroidScratch[1];
+            out[2] += centroidScratch[2];
+            R.readVertex(mesh, c, centroidScratch);
+            out[0] = (out[0] + centroidScratch[0]) / 3;
+            out[1] = (out[1] + centroidScratch[1]) / 3;
+            out[2] = (out[2] + centroidScratch[2]) / 3;
+            return out;
+        }
+        return [(v[a] + v[b] + v[c]) / 3, (v[a + 1] + v[b + 1] + v[c + 1]) / 3, (v[a + 2] + v[b + 2] + v[c + 2]) / 3];
+    }
+    // #region Semantic panel surface classification
+    function surfaceClass(mesh, triangle, lo, hi) {
+        const v = mesh.vertices, j = mesh.indices, k = triangle * 3, a = j[k] * 3, b = j[k + 1] * 3, c = j[k + 2] * 3;
+        const q = centroid(mesh, triangle), eps = Math.max(1e-7, Math.max(hi[0] - lo[0], hi[2] - lo[2]) * 1e-7);
+        const outer = Math.abs(q[0] - lo[0]) < eps || Math.abs(q[0] - hi[0]) < eps || Math.abs(q[2] - lo[2]) < eps || Math.abs(q[2] - hi[2]) < eps;
+        const top = [a, b, c].every(i => Math.abs(v[i + 1] - hi[1]) < eps), wall = Math.max(v[a + 1], v[b + 1], v[c + 1]) - Math.min(v[a + 1], v[b + 1], v[c + 1]) > eps;
+        const margin = Math.min((q[0] - lo[0]) / Math.max(eps, hi[0] - lo[0]), (hi[0] - q[0]) / Math.max(eps, hi[0] - lo[0]), (q[2] - lo[2]) / Math.max(eps, hi[2] - lo[2]), (hi[2] - q[2]) / Math.max(eps, hi[2] - lo[2]));
+        if (outer || (top && margin < .075))
+            return 'outer-margin';
+        if (wall)
+            return 'aperture-wall';
+        if (top)
+            return 'interior-top';
+        return 'representative';
+    }
+    StrataAnnotations.surfaceClass = surfaceClass;
+    // #endregion
+    /** Select a representative nondegenerate triangle once per semantic inventory and display representation. */
+    function bindSurface(feature, inventory, detail, section) {
+        const candidates = inventory.filter(p => p.id === feature.prefix || p.id.startsWith(feature.prefix)).sort((a, b) => Number(b.id === feature.prefix) - Number(a.id === feature.prefix) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        for (const p of candidates) {
+            R.materialize(p.mesh);
+            const mesh = detail === 'realism' ? R.renderMesh(p) : p.mesh, v = mesh.vertices, j = mesh.indices, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+            for (let k = 0; k < v.length; k++) {
+                const a = k % 3;
+                lo[a] = Math.min(lo[a], v[k]);
+                hi[a] = Math.max(hi[a], v[k]);
+            }
+            const intent = feature.surface ?? 'representative';
+            const range = hi.map((x, k) => Math.max(1e-9, x - lo[k])), target = [lo[0] + range[0] * .72, hi[1], lo[2] + range[2] * (section ? .27 : .73)];
+            let best = -1, score = Infinity;
+            for (let k = 0; k < j.length; k += 3) {
+                const a = j[k] * 3, b = j[k + 1] * 3, c = j[k + 2] * 3, ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], vx = v[c] - v[a], vy = v[c + 1] - v[a + 1], vz = v[c + 2] - v[a + 2];
+                if (Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) <= 1e-15)
+                    continue;
+                const q = centroid(mesh, k / 3);
+                if (intent !== 'representative' && surfaceClass(mesh, k / 3, lo, hi) !== intent)
+                    continue;
+                if (section && p.parent !== 'annotation' && q[2] + p.origin[2] > 0)
+                    continue;
+                const d = ((q[0] - target[0]) / range[0]) ** 2 + ((q[1] - target[1]) / range[1]) ** 2 + ((q[2] - target[2]) / range[2]) ** 2;
+                if (d < score) {
+                    best = k / 3;
+                    score = d;
+                }
+            }
+            if (best >= 0)
+                return { componentId: p.id, sourceMesh: p.mesh, mesh, triangleIndex: best, barycentric: [1 / 3, 1 / 3, 1 / 3], localPoint: centroid(mesh, best), surfaceClass: intent };
+        }
+        return undefined;
+    }
+    function compileTethers(features, inventory, w, h, detail, section, insets = zeroInsets) {
+        const recent = recentPlans.get(inventory);
+        if (recent && recent.features === features && recent.w === w && recent.h === h && recent.detail === detail && recent.section === section && recent.top === insets.top && recent.bottom === insets.bottom && recent.left === (insets.left ?? 0) && recent.right === (insets.right ?? 0) && recent.obstacles === insets.obstacles)
+            return recent.slots;
+        const key = JSON.stringify([w, h, detail, section, insets.top, insets.bottom, insets.left ?? 0, insets.right ?? 0, insets.obstacles, features]);
+        let cache = plans.get(inventory);
+        if (!cache) {
+            cache = new Map();
+            plans.set(inventory, cache);
+        }
+        const previous = cache.get(key);
+        if (previous) {
+            recentPlans.set(inventory, { features, w, h, detail, section, top: insets.top, bottom: insets.bottom, left: insets.left ?? 0, right: insets.right ?? 0, obstacles: insets.obstacles, slots: previous });
+            return previous;
+        }
+        const layouts = guide(features, inventory, w, h, insets);
+        const result = layouts.map(editorial => { const elbow = [clamp(editorial.side === 1 ? editorial.bounds[0] - 8 : editorial.bounds[2] + 8, 8, w - 8), editorial.endY]; const obstacles = insets.obstacles ? [...insets.obstacles, ...layouts.filter(x => x !== editorial).map(x => x.bounds), [editorial.bounds[0], editorial.bounds[1], editorial.bounds[2], editorial.endY - 6]] : undefined; return { editorial, binding: bindSurface(editorial.feature, inventory, detail, section), elbow, routing: obstacles ? compileRoute(elbow, obstacles, w, h) : undefined }; });
+        if (cache.size >= 32)
+            cache.clear();
+        cache.set(key, result);
+        recentPlans.set(inventory, { features, w, h, detail, section, top: insets.top, bottom: insets.bottom, left: insets.left ?? 0, right: insets.right ?? 0, obstacles: insets.obstacles, slots: result });
+        return result;
+    }

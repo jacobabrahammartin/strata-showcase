@@ -1,0 +1,1000 @@
+            const k = i % 3;
+            lo[k] = Math.min(lo[k], v[i]);
+            hi[k] = Math.max(hi[k], v[i]);
+        }
+        const axes = [0, 1, 2].sort((a, b) => (hi[b] - lo[b]) - (hi[a] - lo[a])).slice(0, 2), groups = new Map();
+        for (let i = 0; i < idx.length; i += 3) {
+            let key = 0;
+            axes.forEach((a, k) => { const q = (v[idx[i] * 3 + a] + v[idx[i + 1] * 3 + a] + v[idx[i + 2] * 3 + a]) / 3; key += Math.min(3, Math.floor(4 * (q - lo[a]) / Math.max(1e-9, hi[a] - lo[a]))) * 4 ** k; });
+            let g = groups.get(key);
+            if (!g) {
+                g = [];
+                groups.set(key, g);
+            }
+            g.push(idx[i], idx[i + 1], idx[i + 2]);
+        }
+        return Array.from(groups.entries()).sort((a, b) => a[0] - b[0]).map(([key, faces]) => { const indices = [], vertices = [], map = new Map(); for (const i of faces) {
+            let j = map.get(i);
+            if (j === undefined) {
+                j = vertices.length / 3;
+                map.set(i, j);
+                vertices.push(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]);
+            }
+            indices.push(j);
+        } return { ...p, id: `${p.id}~${key}`, mesh: { vertices, indices }, origin: [...p.origin], offset: [...p.offset] }; });
+    }
+    StrataMotion.partition = partition;
+    function center(p) { const v = p.mesh.vertices, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < v.length; i++) {
+        const k = i % 3;
+        lo[k] = Math.min(lo[k], v[i]);
+        hi[k] = Math.max(hi[k], v[i]);
+    } return lo.map((x, k) => (x + hi[k]) / 2 + p.origin[k]); }
+    function compile(parts, size, pattern) {
+        if (!Number.isFinite(size) || size <= 0)
+            throw Error('Invalid presentation size');
+        const expanded = parts.flatMap(p => partition(p, parts.length <= 3));
+        const d = size * .45;
+        const pieces = expanded.map((part, i) => { const c = center(part), home = [...part.origin], r = Math.hypot(c[0], c[1]) || 1, a = (Math.atan2(c[1], c[0]) + Math.PI) / (2 * Math.PI), n = noise(i), norm = (v) => clamp(.5 + v / size); let delay = 0, vector = [0, d, 0]; switch (pattern) {
+            case 'wave':
+                delay = norm(c[0] + c[2]) * .58;
+                vector = [d * .22, d * .85, d * .12];
+                break;
+            case 'radial':
+                delay = (.6 * a + .4 * norm(c[2])) * .58;
+                vector = [c[0] / r * d, c[1] / r * d, d * .15];
+                break;
+            case 'layer':
+                delay = norm(c[1]) * .55;
+                vector = [0, d * (c[1] < 0 ? -1 : 1), 0];
+                break;
+            case 'spiral':
+                delay = a * .55;
+                vector = [Math.cos(a * 6.28) * d, Math.sin(a * 6.28) * d, d * .25];
+                break;
+            case 'fragment':
+                delay = n * .55;
+                vector = [(n - .5) * d * 1.7, (noise(i + 71) - .5) * d * 1.7, (noise(i + 113) - .5) * d * 1.7];
+                break;
+            case 'linear':
+                delay = norm(c[2]) * .55;
+                vector = [d * .3, d * .3, (c[2] < 0 ? -1 : 1) * d];
+                break;
+        } part.presentation = { pivot: c.map((v, k) => v - home[k]), scale: [1, 1, 1], angle: 0 }; return { part, home, center: c, delay, vector, parentId: part.id.split('~')[0] }; });
+        return { pieces, parts: expanded, size, pattern, triangles: expanded.reduce((n, p) => n + p.mesh.indices.length / 3, 0) };
+    }
+    StrataMotion.compile = compile;
+    function evaluate(plan, progress, explosion = 0, exit = false) {
+        const t = clamp(progress), e = StrataMotion.ease(explosion);
+        for (const item of plan.pieces) {
+            const { part, home, delay, vector } = item;
+            const p = exit ? 1 - t : t;
+            const q = StrataMotion.ease((p - delay) / (1 - delay)), s = 1 - q;
+            const arc = Math.sin(Math.PI * q) * s;
+            const phase = plan.pattern === 'spiral' ? Math.PI * 2 * s : plan.pattern === 'radial' ? Math.PI * .65 * s : 0;
+            const cs = Math.cos(phase), sn = Math.sin(phase), vx = vector[0] * cs - vector[1] * sn, vy = vector[0] * sn + vector[1] * cs;
+            part.origin[0] = home[0] + vx * s + part.offset[0] * e;
+            part.origin[1] = home[1] + vy * s + part.offset[1] * e + plan.size * .06 * arc;
+            part.origin[2] = home[2] + vector[2] * s + part.offset[2] * e;
+            const pose = part.presentation;
+            pose.angle = plan.pattern === 'fragment' ? s * .68 : plan.pattern === 'spiral' ? s * 1.2 : 0;
+            const f = .12 + .88 * q;
+            pose.scale[0] = plan.pattern === 'fragment' ? f : 1;
+            pose.scale[1] = plan.pattern === 'wave' || plan.pattern === 'layer' ? f : plan.pattern === 'fragment' ? f : 1;
+            pose.scale[2] = plan.pattern === 'linear' || plan.pattern === 'fragment' ? f : 1;
+        }
+    }
+    StrataMotion.evaluate = evaluate;
+    function cue(time, duration = 18) { const t = clamp(time / duration); return { t, entry: clamp(t / .22), explosion: StrataMotion.ease((t - .30) / .16) * (1 - StrataMotion.ease((t - .64) / .16)), chapter: t < .22 ? 0 : t < .43 ? 1 : t < .72 ? 2 : 3, rotation: StrataMotion.ease((t - .70) / .30) * .8 }; }
+    StrataMotion.cue = cue;
+    function patternFor(category) { return { media: 'wave', protection: 'layer', stringers: 'linear', frames: 'layer', trommels: 'radial', accessories: 'fragment' }[category] ?? 'wave'; }
+    StrataMotion.patternFor = patternFor;
+})(StrataMotion || (StrataMotion = {}));
+
+"use strict";
+/** RC5: deterministic, presentation-only triangle transport between unrelated topologies.
+ * Endpoint surfaces are retained by partitioning each original triangle into a fan of
+ * equal-area strips. Intermediate geometry is artistic, not a mechanical conversion.
+ */
+var StrataSurfaceTransition;
+(function (StrataSurfaceTransition) {
+    var R = StrataRender;
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    const smooth = (t) => { const x = clamp(t); return x * x * x * (x * (x * 6 - 15) + 10); };
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const colorKey = (m) => [...m.color, m.metal, m.rough].join(',');
+    function spatialKey(v) { const a = [0, 1, 2].map(k => Math.max(0, Math.min(1023, Math.round(((v[k] + v[k + 3] + v[k + 6]) / 3 + .85) / 1.7 * 1023)))); let key = 0; for (let b = 0; b < 10; b++)
+        for (let k = 0; k < 3; k++)
+            key |= ((a[k] >> b) & 1) << (3 * b + k); return key >>> 0; }
+    /** Bake current local animation and root rotation into normalized stage coordinates. */
+    function capture(parts, size, angle = 0, detail = 'canonical') { if (!(size > 0 && Number.isFinite(size)))
+        throw Error('Invalid stage size'); const faces = [], topologies = new Map(); const c = Math.cos(angle), s = Math.sin(angle); for (const p of parts) {
+        R.materialize(p.mesh);
+        const material = { color: [...p.color], metal: p.metal, rough: p.rough };
+        const mesh = detail === 'realism' ? R.renderMesh(p) : p.mesh, v = mesh.vertices, idx = mesh.indices;
+        const topology = p.dynamicSurface ? undefined : p.id;
+        topology !== undefined && topologies.set(topology, v.length + '|' + idx.join(','));
+        const baked = [];
+        for (let i = 0; i < v.length; i += 3) {
+            const q = R.localPoint(p, v[i], v[i + 1], v[i + 2]), x = q[0] + p.origin[0], y = q[1] + p.origin[1], z = q[2] + p.origin[2];
+            baked.push((x * c - y * s) / size, (x * s + y * c) / size, z / size);
+        }
+        for (let i = 0; i < idx.length; i += 3) {
+            const v0 = idx[i] * 3, v1 = idx[i + 1] * 3, v2 = idx[i + 2] * 3, tri = [...baked.slice(v0, v0 + 3), ...baked.slice(v1, v1 + 3), ...baked.slice(v2, v2 + 3)];
+            faces.push({ v: tri, material, key: spatialKey(tri), ordinal: faces.length, correspondence: topology === undefined ? undefined : topology + '|' + i });
+        }
+    } if (!faces.length)
+        throw Error('Empty transition surface'); return { faces, size, topology: topologies }; }
+    StrataSurfaceTransition.capture = capture;
+    /** Allocate extra triangles by surface area, not by face count. A fan on the
+     * longest edge preserves coverage, winding and total area at either endpoint. */
+    function resample(surface, count) { const faces = surface.faces; if (count < faces.length)
+        throw Error('Cannot discard endpoint triangles'); const extra = count - faces.length; if (!extra)
+        return faces.slice().sort((a, b) => a.key - b.key || a.ordinal - b.ordinal); const areas = faces.map(f => area(f.v)), total = areas.reduce((a, b) => a + b, 0); let accumulated = 0, assigned = 0; const out = []; for (let i = 0; i < faces.length; i++) {
+        const f = faces[i];
+        accumulated += total > 0 ? areas[i] / total : 1 / faces.length;
+        const end = i === faces.length - 1 ? extra : Math.min(extra, Math.floor(accumulated * extra + 1e-9)), n = 1 + Math.max(0, end - assigned);
+        assigned = end;
+        const v = f.v;
+        let edge = 0, best = -1;
+        for (let j = 0; j < 3; j++) {
+            const a = j * 3, b = ((j + 1) % 3) * 3, l = (v[a] - v[b]) ** 2 + (v[a + 1] - v[b + 1]) ** 2 + (v[a + 2] - v[b + 2]) ** 2;
+            if (l > best) {
+                best = l;
+                edge = j;
+            }
+        }
+        const a = edge * 3, b = ((edge + 1) % 3) * 3, c = ((edge + 2) % 3) * 3;
+        for (let j = 0; j < n; j++) {
+            const tri = [];
+            for (const q of [j / n, (j + 1) / n])
+                for (let k = 0; k < 3; k++)
+                    tri.push(lerp(v[a + k], v[b + k], q));
+            tri.push(v[c], v[c + 1], v[c + 2]);
+            out.push({ v: tri, material: f.material, key: spatialKey(tri), ordinal: out.length });
+        }
+    } if (out.length !== count)
+        throw Error('Surface allocation mismatch'); return out.sort((a, b) => a.key - b.key || a.ordinal - b.ordinal); }
+    StrataSurfaceTransition.resample = resample;
+    function area(v) { const ax = v[3] - v[0], ay = v[4] - v[1], az = v[5] - v[2], bx = v[6] - v[0], by = v[7] - v[1], bz = v[8] - v[2]; return .5 * Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx); }
+    StrataSurfaceTransition.area = area;
+    /** Choose cyclic target orientation with smallest displacement, never reverse winding. */
+    function align(a, b) { let best = Infinity, shift = 0; for (let s = 0; s < 3; s++) {
+        let score = 0;
+        for (let k = 0; k < 9; k++)
+            score += (a[k] - b[(k + s * 3) % 9]) ** 2;
+        if (score < best) {
+            best = score;
+            shift = s;
+        }
+    } return b.slice(shift * 3).concat(b.slice(0, shift * 3)); }
+    // Exact indexed correspondence is eligible only when every part has the same topology and identity.
+    // Dynamic or unrelated surfaces retain the existing arbitrary-topology transport.
+    function indexedPair(a, b) {
+        const ta = a.topology, tb = b.topology;
+        if (!ta || !tb || ta.size !== tb.size || a.faces.length !== b.faces.length || [...ta].some(([id, key]) => tb.get(id) !== key) || a.faces.some(f => f.correspondence === undefined))
+            return undefined;
+        const target = new Map(b.faces.map(f => [f.correspondence, f]));
+        if (target.size !== b.faces.length || a.faces.some(f => !target.has(f.correspondence)))
+            return undefined;
+        return a.faces.map(f => target.get(f.correspondence));
+    }
+    function compile(a, b, mode = 'ordinary') { const count = Math.max(a.faces.length, b.faces.length), matched = indexedPair(a, b), src = matched ? a.faces : resample(a, count), dst = matched ?? resample(b, count), groups = new Map(); for (let i = 0; i < count; i++) {
+        const x = src[i], y = dst[i], key = colorKey(x.material) + '>' + colorKey(y.material);
+        let g = groups.get(key);
+        if (!g) {
+            const part = { id: 'transport-' + groups.size, name: 'Industrial surface transport', mesh: { vertices: [], indices: [] }, origin: [0, 0, 0], offset: [0, 0, 0], color: [...x.material.color], metal: x.material.metal, rough: x.material.rough, parent: '', dynamicSurface: true };
+            g = { part, source: [], target: [], from: x.material, to: y.material };
+            groups.set(key, g);
+        }
+        g.source.push(...x.v);
+        g.target.push(...(matched ? y.v : align(x.v, y.v)));
+    } const gs = [...groups.values()]; for (const g of gs) {
+        g.part.mesh = { vertices: g.source.slice(), indices: Array.from({ length: g.source.length / 3 }, (_, i) => i) };
+        R.registerMorph(g.part.mesh, { source: g.source, target: g.target, mix: 0, lift: 0, cos: 1, sin: 0, ...(mode === 'spatial' ? { spatial: StrataTransfer.resident(g.source, g.target) } : {}) });
+    } return { parts: gs.map(g => g.part), groups: gs, count, sourceCount: a.faces.length, targetCount: b.faces.length, progress: 0 }; }
+    StrataSurfaceTransition.compile = compile;
+    /** Absolute time; stable identity at both ends. Industrial routing is a
+     * short lift/roll/settle arc, with no transparent crossfade or blank stage. */
+    function evaluate(bridge, progress) { const t = clamp(progress), e = smooth(t), arc = Math.sin(Math.PI * e), twist = .65 * arc, cs = Math.cos(twist), sn = Math.sin(twist); for (const g of bridge.groups) {
+        const morph = R.morphFor(g.part.mesh);
+        if (morph.spatial) {
+            morph.spatial.sample = undefined;
+            morph.spatial.materialized = undefined;
+        }
+        morph.mix = e;
+        morph.lift = t === 0 || t === 1 ? 0 : .055 * arc;
+        morph.cos = t === 0 || t === 1 ? 1 : cs;
+        morph.sin = t === 0 || t === 1 ? 0 : sn;
+        const v = g.part.mesh.vertices, a = g.source, b = g.target;
+        for (let i = 0; i < v.length; i += 9) {
+            if (t === 0 || t === 1) {
+                const endpoint = t === 0 ? a : b;
+                for (let k = 0; k < 9; k++)
+                    v[i + k] = endpoint[i + k];
+                continue;
+            }
+            for (let k = 0; k < 9; k += 3) {
+                const x = lerp(a[i + k], b[i + k], e), y = lerp(a[i + k + 1], b[i + k + 1], e), z = lerp(a[i + k + 2], b[i + k + 2], e);
+                v[i + k] = x * cs - z * sn;
+                v[i + k + 1] = y + .055 * arc;
+                v[i + k + 2] = x * sn + z * cs;
+            }
+        }
+        for (let k = 0; k < 3; k++)
+            g.part.color[k] = t === 0 ? g.from.color[k] : t === 1 ? g.to.color[k] : lerp(g.from.color[k], g.to.color[k], e);
+        g.part.metal = lerp(g.from.metal, g.to.metal, e);
+        g.part.rough = lerp(g.from.rough, g.to.rough, e);
+    } bridge.progress = t; }
+    StrataSurfaceTransition.evaluate = evaluate;
+    // #region Shared spatial geometry (same correspondence and material ownership)
+    function evaluateSpatial(bridge, sample, policy = 'cpu') {
+        const t = sample.control[0], e = smooth(t);
+        bridge.groups.forEach(g => { const m = R.morphFor(g.part.mesh); m.spatial.sample = sample; policy === 'cpu' && StrataTransfer.evaluate(g.source, g.target, g.part.mesh.vertices, m.spatial, sample); m.mix = e; g.part.color[0] = lerp(g.from.color[0], g.to.color[0], e); g.part.color[1] = lerp(g.from.color[1], g.to.color[1], e); g.part.color[2] = lerp(g.from.color[2], g.to.color[2], e); g.part.metal = lerp(g.from.metal, g.to.metal, e); g.part.rough = lerp(g.from.rough, g.to.rough, e); });
+        bridge.progress = t;
+    }
+    StrataSurfaceTransition.evaluateSpatial = evaluateSpatial;
+    // #endregion
+})(StrataSurfaceTransition || (StrataSurfaceTransition = {}));
+
+"use strict";
+/** RC4: pure viewport presentation timeline. No DOM, clock or renderer ownership. */
+var StrataPresentationDomain;
+(function (StrataPresentationDomain) {
+    StrataPresentationDomain.flagship = ['poly-dmax', 'protex-cl', 'stringer-pipe', 'frame-xd', 'drum-pipe', 'acc-clip'];
+    const product = (id, seconds) => ({ kind: 'product', id, seconds });
+    const creative = (seconds) => ({ kind: 'creative', id: 'creative', seconds });
+    const factory = (seconds) => ({ kind: 'factory', id: 'factory', seconds });
+    StrataPresentationDomain.geometric = (s) => s.kind !== 'creative';
+    StrataPresentationDomain.name = (s) => s.kind === 'factory' ? 'Manufacturing facility' : s.kind === 'creative' ? 'Creative work' : StrataEco.product(s.id).name;
+    function playlist(mode, id = 'poly-dmax', audience = '') {
+        switch (mode) {
+            case 'quick': return [...['poly-dmax', 'drum-pipe', 'protex-cl'].map(x => product(x, 15)), factory(15)];
+            case 'showcase': return [...StrataPresentationDomain.flagship.map(x => product(x, 36)), factory(24)];
+            case 'exhibition': return StrataPresentationDomain.flagship.map(x => product(x, 36));
+            case 'complete': return StrataEco.registry.map(x => product(x.id, 36));
+            case 'single': return [product(StrataEco.product(id).id, 36)];
+            case 'creative': return audience === 'marketing' ? [creative(24), product('protex-cl', 36), product('drum-pipe', 36), product('frame-xd', 36)] : [creative(24)];
+        }
+    }
+    StrataPresentationDomain.playlist = playlist;
+    StrataPresentationDomain.clamp = (x) => Math.min(1, Math.max(0, x));
+    StrataPresentationDomain.ease = StrataMotion.ease;
+    function cue(t, duration, category, hasNext, reduced = false) {
+        const p = StrataPresentationDomain.clamp(t / duration), phase = p < .19 ? 0 : p < .39 ? 1 : p < .66 ? 2 : p < .84 ? 3 : 4;
+        const exit = hasNext && phase === 4 && !reduced;
+        const entry = exit ? StrataPresentationDomain.ease((p - .84) / .16) : reduced ? 1 : StrataPresentationDomain.clamp(p / .19);
+        const detail = category === 'trommels' ? 0 : StrataPresentationDomain.ease((p - .39) / .11) * (1 - StrataPresentationDomain.ease((p - .61) / .10));
+        const turn = category === 'trommels' ? StrataPresentationDomain.ease((p - .18) / .66) * Math.PI * 1.1 : 0;
+        const q = reduced ? ([.19, .30, .53, .77, .82][phase]) : p;
+        return { phase, entry, exit, explosion: reduced ? (phase === 2 && category !== 'trommels' ? 1 : 0) : detail, section: category === 'trommels' && phase === 2, turn: reduced ? 0 : turn, yaw: -.76 + StrataPresentationDomain.ease(q / .82) * .42, pitch: .48 + StrataPresentationDomain.ease(q / .82) * .16, zoom: exit ? .99 - .20 * entry : .80 + .24 * (reduced ? 1 : StrataPresentationDomain.ease(entry)) - .12 * detail, highlight: phase === 1 || phase === 2, demonstration: phase === 2 ? StrataPresentationDomain.clamp((p - .39) / .27) : 0 };
+    }
+    StrataPresentationDomain.cue = cue;
+    function total(slides) { return slides.reduce((n, s) => n + s.seconds, 0); }
+    StrataPresentationDomain.total = total;
+    function locate(slides, seconds) { const t = Math.max(0, Math.min(total(slides), seconds)); let left = t; for (let i = 0; i < slides.length; i++) {
+        if (left < slides[i].seconds || i === slides.length - 1)
+            return { index: i, time: Math.min(left, slides[i].seconds) };
+        left -= slides[i].seconds;
+    } throw Error('Empty playlist'); }
+    StrataPresentationDomain.locate = locate;
+    function elapsed(slides, index, time) { return slides.slice(0, index).reduce((n, s) => n + s.seconds, 0) + time; }
+    StrataPresentationDomain.elapsed = elapsed;
+})(StrataPresentationDomain || (StrataPresentationDomain = {}));
+
+"use strict";
+/** RC8-P4: deterministic presentation addresses, input ownership and semantic timing.
+ * Pure domain: no DOM, timers, renderer, or mutable lifecycle flags. */
+var StrataSpatial;
+(function (StrataSpatial) {
+    // #region Authoritative lifecycle events
+    StrataSpatial.phase = Object.freeze({ manufacture: 0, product: .32, operation: .50, customer: .70, exit: .84, end: 1 });
+    StrataSpatial.mold = Object.freeze({ prepare: 0, fill: .20, release: .58, inspect: .80, finished: .96, end: 1 });
+    function compile(slides, service) {
+        return slides.flatMap((s, slide) => s.kind === 'creative' ? [{ slide, kind: 'creative', start: 0, end: s.seconds, label: 'Creative work' }] : s.kind === 'factory' ? [{ slide, kind: 'factory', start: 0, end: s.seconds, label: 'Manufacturing facility' }] : [
+            { slide, kind: 'manufacturing', start: 0, end: StrataSpatial.phase.product * s.seconds, label: 'Manufacturing' },
+            { slide, kind: 'overview', start: StrataSpatial.phase.product * s.seconds, end: .36 * s.seconds, label: 'Product overview' },
+            { slide, kind: 'assembly', start: .36 * s.seconds, end: StrataSpatial.phase.operation * s.seconds, label: 'Assembly relationships' },
+            { slide, kind: service(s.id) ? 'maintenance' : 'operation', start: StrataSpatial.phase.operation * s.seconds, end: StrataSpatial.phase.customer * s.seconds, label: service(s.id) ? 'Maintenance' : 'In operation' },
+            { slide, kind: 'customer', start: StrataSpatial.phase.customer * s.seconds, end: StrataSpatial.phase.exit * s.seconds, label: 'Customer value' }
+        ]);
+    }
+    StrataSpatial.compile = compile;
+    function locate(items, slide, time) {
+        const found = items.findIndex(a => a.slide === slide && time >= a.start && time < a.end);
+        return found >= 0 ? found : Math.max(0, items.reduce((last, a, i) => a.slide === slide ? i : last, -1));
+    }
+    StrataSpatial.locate = locate;
+    StrataSpatial.step = (count, current, delta, policy) => ({ bounded: () => Math.max(0, Math.min(count - 1, current + delta)), loop: () => ((current + delta) % count + count) % count })[policy]();
+    StrataSpatial.swipe = (from, to, elapsed, width) => {
+        const dx = to.x - from.x, dy = to.y - from.y, threshold = Math.max(32, Math.min(90, width * .12));
+        const horizontal = Math.abs(dx) >= Math.abs(dy) * 1.35;
+        const decisive = Math.abs(dx) >= threshold || (elapsed <= 350 && Math.abs(dx) >= 24 && Math.abs(dx) / Math.max(1, elapsed) > .40);
+        return (Number(horizontal && decisive) * -Math.sign(dx) || 0);
+    };
+    function axis(dx, dy, threshold = 9) {
+        const x = Math.abs(dx), y = Math.abs(dy);
+        return Math.max(x, y) < threshold ? 'pending' : x >= y * 1.25 ? 'horizontal' : y >= x * 1.25 ? 'vertical' : 'pending';
+    }
+    StrataSpatial.axis = axis;
+    // #endregion
+    StrataSpatial.distance = (a, b) => Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+    StrataSpatial.center = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    // #endregion
+    // #region Semantic motion, absolute sample time
+    StrataSpatial.smooth = (x) => { const q = Math.max(0, Math.min(1, x)); return q * q * (3 - 2 * q); };
+    function motion(text, connection) { return { mask: StrataSpatial.smooth(text), description: StrataSpatial.smooth((text - .16) / .84), ring: 5 + 5 * (1 - connection), accent: StrataSpatial.smooth(connection), text, connection }; }
+    StrataSpatial.motion = motion;
+    // #endregion
+})(StrataSpatial || (StrataSpatial = {}));
+
+"use strict";
+/** P4.3 — pure host-clock choreography; no DOM, RAF, mutable lifecycle flags. */
+var StrataChoreography;
+(function (StrataChoreography) {
+    // #region Analytical transition channels
+    StrataChoreography.unit = (v) => Math.max(0, Math.min(1, v));
+    StrataChoreography.ease = StrataSpatial.smooth;
+    function cards(progress, sign, width, height, motion = 'full') {
+        const p = StrataChoreography.unit(progress), d = Math.sin(Math.PI * p) * Number(motion === 'full'), s = Math.sign(sign) || 1;
+        const span = Math.min(width, height), travel = p - .095 * Math.sin(2 * Math.PI * p) * Number(motion === 'full'), spacing = width * (1 - .28 * d);
+        // An orbital rail, not an x-axis translation: retreat in depth, bank and rise.
+        return { depth: d, scale: 1 - .15 * d, outgoingX: -s * travel * spacing, incomingX: s * (1 - travel) * spacing,
+            outgoingYaw: -s * 42 * d, incomingYaw: s * 42 * d, outgoingY: height * .065 * d, incomingY: -height * .055 * d,
+            outgoingZ: -span * .40 * d, incomingZ: -span * .22 * d, outgoingRoll: -s * 5 * d, incomingRoll: s * 5 * d,
+            perspective: Math.max(440, span * 1.55), radius: Math.min(28, span * .065) * d, thickness: 9 * d, morph: StrataChoreography.ease(p) };
+    }
+    StrataChoreography.cards = cards;
+    StrataChoreography.fit = (zoom, aspect, level) => zoom * Math.min(1, aspect / (1.10 - .18 * StrataChoreography.unit(level))) * (1 + .075 * StrataChoreography.unit(level) * Math.min(1, aspect)) * (1 - .10 * StrataChoreography.unit(level) * StrataChoreography.unit((.85 - aspect) / .45));
+    StrataChoreography.time = (source, target, p) => source + (target - source) * StrataChoreography.ease(p);
+    StrataChoreography.caption = (title, body, feature) => [title, body, feature].filter(x => x.trim()).join('. ').replace(/\.\./g, '.');
+    // #endregion
+})(StrataChoreography || (StrataChoreography = {}));
+
+"use strict";
+/** P4.4 — reusable card-space surface transport; no scheduler or DOM ownership. */
+var StrataTransfer;
+(function (StrataTransfer) {
+    StrataTransfer.camera = Object.freeze({ yaw: 0, pitch: 0, zoom: 2 / 1.75, orthographic: true, panX: 0, panY: 0, rootAngle: 0 });
+    const unit = (x) => Math.max(0, Math.min(1, x));
+    const smooth = (x) => { const t = unit(x); return t * t * (3 - 2 * t); };
+    const mix = (a, b, t) => a + (b - a) * t;
+    // #region Card-space transform. CSS order: scale, roll, yaw, translation, perspective.
+    function sample(p, sign, w, h, from, to) {
+        const c = StrataChoreography.cards(p, sign, w, h), a = w / h;
+        const endpoint = (cam, x, y, z, yaw, roll) => ({ camera: [Math.cos(cam.yaw), Math.sin(cam.yaw), Math.cos(cam.pitch), Math.sin(cam.pitch)], lens: [cam.zoom * 1.75, cam.projectionBlend ?? Number(!cam.orthographic), cam.panX * a, cam.panY], card: [x / h, y / h, z / h, c.scale], rotation: [Math.cos(roll * Math.PI / 180), Math.sin(roll * Math.PI / 180), Math.cos(yaw * Math.PI / 180), Math.sin(yaw * Math.PI / 180)] });
+        return { control: [unit(p), c.perspective / h, Math.sign(sign) || 1, 1], source: endpoint(from, c.outgoingX, c.outgoingY, c.outgoingZ, c.outgoingYaw, c.outgoingRoll), target: endpoint(to, c.incomingX, c.incomingY, c.incomingZ, c.incomingYaw, c.incomingRoll) };
+    }
+    StrataTransfer.sample = sample;
+    function project(x, y, z, e, perspective, out) {
+        const c = e.camera, l = e.lens, b = e.card, r = e.rotation, xx = x * c[0] - z * c[1], zz = x * c[1] + z * c[0], yy = y * c[2] - zz * c[3], d = y * c[3] + zz * c[2], div = mix(1, Math.max(.25, 1 - d * l[0] * .46), l[1]);
+        const px = (xx * l[0] / div + l[2]) * .5 * b[3], py = -(yy * l[0] / div + l[3]) * .5 * b[3], rx = px * r[0] - py * r[1], ry = px * r[1] + py * r[0], depth = b[2] - rx * r[3], factor = perspective / Math.max(perspective * .1, perspective - depth);
+        out[0] = (rx * r[2] + b[0]) * factor;
+        out[1] = -(ry + b[1]) * factor;
+        out[2] = Math.max(-.85, Math.min(.85, d * .32 + depth * .35));
+    }
+    StrataTransfer.project = project;
+    // #endregion
+    // #region Immutable per-face centers and absolute-time deformation kernel
+    function resident(source, target) {
+        // Cluster in canonical normalized space, never by mutable face order. Each
+        // cluster has coherent transport, preserving adjacent triangles within it.
+        const centers = new Float32Array(source.length / 3 * 7), clusters = new Map(), membership = [];
+        for (let i = 0; i < source.length; i += 9) {
+            const a = [0, 1, 2].map(k => (source[i + k] + source[i + 3 + k] + source[i + 6 + k]) / 3), b = [0, 1, 2].map(k => (target[i + k] + target[i + 3 + k] + target[i + 6 + k]) / 3), cell = a.map(v => Math.floor(v / .115)), key = cell.join('|');
+            let g = clusters.get(key);
+            if (!g) {
+                g = { sum: [0, 0, 0, 0, 0, 0], count: 0, seed: ((cell[0] * 19 + cell[1] * 43 + cell[2] * 67) % 101 + 101) % 101 };
+                clusters.set(key, g);
+            }
+            g.count++;
+            a.concat(b).forEach((v, k) => g.sum[k] += v);
+            membership.push(key);
+        }
+        for (let i = 0; i < source.length; i += 9) {
+            const g = clusters.get(membership[i / 9]), base = i / 3 * 7;
+            for (let j = 0; j < 3; j++) {
+                const k = base + j * 7;
+                for (let d = 0; d < 6; d++)
+                    centers[k + d] = g.sum[d] / g.count;
+                centers[k + 6] = g.seed;
+            }
+        }
+        return { centers };
+    }
+    StrataTransfer.resident = resident;
+    function fragmentProgress(p, seed) { return smooth((p - .20 * seed / 100) / .80); }
+    StrataTransfer.fragmentProgress = fragmentProgress;
+    // #region P4.5 — common cluster factors; sparse CPU access and lazy materialization
+    const a = new Float64Array(3), b = new Float64Array(3), params = new Float64Array(101 * 5);
+    const driftSeed = Float64Array.from({ length: 101 }, (_, i) => .065 * Math.sin(i * 1.618));
+    const liftSeed = Float64Array.from({ length: 101 }, (_, i) => .085 + .065 * Math.cos(i * 2.399));
+    let prepared = -1;
+    function prepare(p) {
+        if (p === prepared)
+            return;
+        prepared = p;
+        for (let seed = 0; seed < 101; seed++) {
+            const k = seed * 5, u = fragmentProgress(p, seed), arc = Math.sin(Math.PI * u);
+            params[k] = u;
+            params[k + 1] = 1 - .38 * arc;
+            params[k + 2] = driftSeed[seed] * arc;
+            params[k + 3] = liftSeed[seed] * arc;
+            params[k + 4] = .10 * arc;
+        }
+    }
+    function vertexPrepared(source, target, r, s, k, out, offset) {
+        const c = k / 3 * 7, centers = r.centers, z = centers[c + 6] * 5, u = params[z], retain = params[z + 1], perspective = s.control[1];
+        project(mix(centers[c], source[k], retain), mix(centers[c + 1], source[k + 1], retain), mix(centers[c + 2], source[k + 2], retain), s.source, perspective, a);
+        project(mix(centers[c + 3], target[k], retain), mix(centers[c + 4], target[k + 1], retain), mix(centers[c + 5], target[k + 2], retain), s.target, perspective, b);
+        out[offset] = mix(a[0], b[0], u) + params[z + 2] * s.control[2];
+        out[offset + 1] = mix(a[1], b[1], u) + params[z + 3];
+        out[offset + 2] = mix(a[2], b[2], u) + params[z + 4];
+    }
+    function vertex(source, target, r, s, k, out) { prepare(s.control[0]); vertexPrepared(source, target, r, s, k, out, 0); }
+    StrataTransfer.vertex = vertex;
+    function evaluate(source, target, vertices, r, s) {
+        r.sample = s;
+        prepare(s.control[0]);
+        for (let k = 0; k < vertices.length; k += 3)
+            vertexPrepared(source, target, r, s, k, vertices, k);
+        r.materialized = s;
+    }
+    StrataTransfer.evaluate = evaluate;
+    // #endregion
+    // #endregion
+})(StrataTransfer || (StrataTransfer = {}));
+
+"use strict";
+/** Optional host-event narration. Visual clock never waits for speech. */
+var StrataNarration;
+(function (StrataNarration) {
+    StrataNarration.defaults = Object.freeze({ voice: '', rate: 1, captions: 'on' });
+    StrataNarration.normalize = (p) => ({ voice: typeof p.voice === 'string' ? p.voice : '', rate: Math.max(.75, Math.min(1.25, Number.isFinite(p.rate) ? p.rate : 1)), captions: p.captions === 'off' ? 'off' : 'on' });
+    class Channel {
+        provider;
+        make;
+        onStatus;
+        state = { kind: 'silent' };
+        generation = 0;
+        preference = StrataNarration.defaults;
+        constructor(provider, make, onStatus = () => { }) {
+            this.provider = provider;
+            this.make = make;
+            this.onStatus = onStatus;
+        }
+        voices() { return this.provider?.getVoices() ?? []; }
+        settings() { return this.preference; }
+        configure(p) { this.preference = StrataNarration.normalize({ ...this.preference, ...p }); this.cancel(); }
+        enabled() { return this.state.kind === 'preview' ? this.state.restore === 'ready' : this.state.kind !== 'silent'; }
+        setEnabled(mode) { this.cancel(); this.state = mode === 'on' ? { kind: 'ready' } : { kind: 'silent' }; }
+        cancel() { const active = this.enabled(); this.generation++; this.provider?.cancel(); this.state = active ? { kind: 'ready' } : { kind: 'silent' }; this.onStatus(''); }
+        submit(text, key, kind) {
+            const generation = ++this.generation;
+            this.provider?.cancel();
+            const u = this.make(text);
+            u.rate = this.preference.rate;
+            u.voice = this.voices().find(v => v.voiceURI === this.preference.voice) ?? null;
+            u.lang = u.voice?.lang ?? 'en-US';
+            const previous = this.enabled();
+            this.state = kind === 'preview' ? { kind: 'preview', generation, restore: previous ? 'ready' : 'silent' } : { kind: 'speaking', key, generation };
+            const settle = () => { const valid = generation === this.generation; valid && this.finish(kind, previous); };
+            u.onend = settle;
+            u.onerror = settle;
+            this.onStatus(kind === 'preview' ? 'Voice preview' : 'Narrating');
+            this.provider?.speak(u);
+        }
+        finish(kind, previous) { this.state = kind === 'preview' && !previous ? { kind: 'silent' } : { kind: 'ready' }; this.onStatus(''); }
+        cue(key, text) { const valid = this.enabled() && this.state.kind !== 'preview' && !(this.state.kind === 'speaking' && this.state.key === key) && !!this.provider && !!text.trim(); valid && this.submit(text, key, 'speaking'); }
+        preview(text) { this.provider && this.submit(text, 'preview', 'preview'); }
+    }
+    StrataNarration.Channel = Channel;
+    // #endregion
+})(StrataNarration || (StrataNarration = {}));
+
+"use strict";
+/** VOX: provider-independent, host-clock narration. No independent frame loop. */
+var StrataVox;
+(function (StrataVox) {
+    StrataVox.defaults = Object.freeze({ provider: 'aws-polly', voice: 'Matthew', rate: 1, captions: 'on', volume: .9, timing: 'guided', delivery: 'technical' });
+    const providers = ['device', 'aws-polly', 'gemini', 'openai', 'bundled'];
+    StrataVox.profiles = Object.freeze([
+        ...['Matthew', 'Stephen', 'Joey', 'Brian', 'Gregory', 'Ruth', 'Joanna', 'Danielle', 'Salli', 'Kendra', 'Kimberly', 'Amy'].map(id => ({ provider: 'aws-polly', id, name: id, style: 'Polly neural · availability varies' })),
+        ...['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Zephyr', 'Leda', 'Orus', 'Callirrhoe', 'Iapetus', 'Sadachbia', 'Sulafat'].map(id => ({ provider: 'gemini', id, name: id, style: 'Gemini expressive' })),
+        ...['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse', 'marin', 'cedar'].map(id => ({ provider: 'openai', id, name: id, style: 'OpenAI Speech API (legacy)' }))
+    ]);
+    const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+    const numeric = (n, d) => typeof n === 'number' && Number.isFinite(n) ? n : d;
+    StrataVox.normalize = (p) => ({ provider: providers.includes(p.provider) ? p.provider : StrataVox.defaults.provider, voice: typeof p.voice === 'string' ? p.voice : StrataVox.defaults.voice, rate: clamp(numeric(p.rate, 1), .75, 1.25), captions: p.captions === 'off' ? 'off' : 'on', volume: clamp(numeric(p.volume, .9), 0, 1), timing: p.timing === 'cinematic' ? 'cinematic' : 'guided', delivery: p.delivery === 'plain' ? 'plain' : 'technical' });
+    StrataVox.pronunciation = (s) => s.replace(/\bPOLYDEX\b/gi, 'Polly decks').replace(/\bRUBBERDEX\b/gi, 'Rubber decks').replace(/\bMETALDEX\b/gi, 'Metal decks').replace(/\bDMAX\b/g, 'D max').replace(/\bXPT\b/g, 'X P T').replace(/\bOEM\b/g, 'O E M').replace(/\bPIPETOP\b/g, 'pipe top').replace(/\bPROTOP\b/g, 'pro top').replace(/\bEOP\b/g, 'E O P').replace(/\bXD\b/g, 'X D').replace(/\b(CBL|PTP|ASP|UHMW|CL|ML|SL|UC|RC)\b/g, m => m.split('').join(' '));
+    // #region Provider delivery profile — escape user-authored scripts before SSML compilation
+    const xml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+    StrataVox.speechMarkup = (c) => `<speak>${xml(StrataVox.pronunciation(c.text)).replace(/\.\s+(?=[A-Z])/g, '. <break time="180ms"/> ')}</speak>`;
+    StrataVox.online = (provider) => provider === 'aws-polly' || provider === 'gemini' || provider === 'openai';
+    StrataVox.previewCue = Object.freeze({ id: 'voice-preview-v1', product: 'strata', phase: 'preview', start: 0, end: 15, text: 'Welcome to STRATA. Explore how industrial screening components are formed, assembled, and used. This is an independent illustrated engineering presentation.', source: '', evidence: 'creative' });
+    class ClipCache {
+        budget;
+        concurrency;
+        entries = new Map();
+        pending = new Map();
+        size = 0;
+        constructor(budget = 16_000_000, concurrency = 2) {
+            this.budget = budget;
+            this.concurrency = concurrency;
+        }
+        has(key) { return this.entries.has(key) || this.pending.has(key); }
+        resident(key) { const hit = this.entries.get(key); if (!hit)
+            return; hit.refs++; return this.lease(key, hit); }
+        get bytes() { return this.size; }
+        get count() { return this.entries.size; }
+        get inFlight() { return this.pending.size; }
+        async acquire(key, load) {
+            const hit = this.entries.get(key);
+            if (hit) {
+                this.entries.delete(key);
+                this.entries.set(key, hit);
+                hit.refs++;
+                return this.lease(key, hit);
+            }
+            const shared = this.pending.get(key);
+            if (!shared && this.pending.size >= this.concurrency) {
+                await Promise.race([...this.pending.values()].map(p => p.then(() => undefined, () => undefined)));
+                return this.acquire(key, load);
+            }
+            const task = shared ?? Promise.resolve().then(load);
+            this.pending.set(key, task);
+            try {
+                const clip = await task;
+                const prior = this.entries.get(key);
+                if (prior) {
+                    prior.refs++;
+                    return this.lease(key, prior);
+                }
+                if (clip.bytes < 0 || clip.bytes > this.budget) {
+                    clip.release();
+                    throw Error('Audio clip exceeds the resource budget.');
+                }
+                this.evict(clip.bytes);
+                if (this.size + clip.bytes > this.budget) {
+                    clip.release();
+                    throw Error('Audio cache is full.');
+                }
+                const entry = { clip, refs: 1 };
+                this.entries.set(key, entry);
+                this.size += clip.bytes;
+                return this.lease(key, entry);
+            }
+            finally {
+                if (this.pending.get(key) === task)
+                    this.pending.delete(key);
+            }
+        }
+        lease(key, entry) { let state = 'held'; return { ...entry.clip, release: () => { if (state === 'released')
+                return; state = 'released'; entry.refs = Math.max(0, entry.refs - 1); this.evict(0); } }; }
+        evict(required) { for (const [key, e] of this.entries) {
+            if (this.size + required <= this.budget && this.entries.size < 96)
+                break;
+            if (e.refs === 0) {
+                this.entries.delete(key);
+                this.size -= e.clip.bytes;
+                e.clip.release();
+            }
+        } }
+        clear() { for (const [key, e] of this.entries) {
+            if (e.refs === 0) {
+                this.entries.delete(key);
+                this.size -= e.clip.bytes;
+                e.clip.release();
+            }
+        } }
+    }
+    StrataVox.ClipCache = ClipCache;
+    let sdkTask;
+    const sdk = () => {
+        const existing = globalThis.puter;
+        return existing?.ai?.txt2speech ? Promise.resolve(existing) : sdkTask ?? (sdkTask = new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = 'https://js.puter.com/v2/'; script.async = true; script.onload = () => { const loaded = globalThis.puter; loaded?.ai?.txt2speech ? resolve(loaded) : reject(Error('Puter speech API unavailable.')); }; script.onerror = () => { script.remove(); reject(Error('Could not load Puter.')); }; document.head.append(script); }).catch(e => { sdkTask = undefined; throw e; }));
+    };
+    const style = 'Speak naturally in American English as an experienced industrial engineering presenter. Clear diction, restrained emphasis, natural pauses. Read only the supplied script.';
+    StrataVox.providerOptions = (p) => ({
+        'aws-polly': () => ({ provider: 'aws-polly', engine: 'neural', language: 'en-US', voice: p.voice || 'Matthew', ssml: p.delivery !== 'plain' }),
+        gemini: () => ({ provider: 'gemini', model: 'gemini-3.8-flash-tts', voice: p.voice || 'Puck', instructions: style }),
+        openai: () => ({ provider: 'openai', model: 'gpt-4o-mini-tts', voice: p.voice || 'onyx', instructions: style, response_format: 'mp3' }),
+        device: () => ({}), bundled: () => ({})
+    })[p.provider]();
+    async function discover(p) { const client = await sdk(); const list = await client.ai.txt2speech.listVoices?.({ provider: p }) ?? []; return list.filter(v => typeof v.id === 'string').map(v => ({ provider: p, id: v.id, name: v.name ?? v.id, style: v.language ?? 'Provider voice' })); }
+    StrataVox.discover = discover;
+    async function fetchClip(url, limit = 2_000_000) {
+        const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+        if (!response.ok)
+            throw Error(`Audio load failed (${response.status}).`);
+        const length = Number(response.headers.get('Content-Length') ?? 0);
+        if (length > limit)
+            throw Error('Audio exceeds clip budget.');
+        const blob = await response.blob();
+        if (blob.size > limit || blob.size === 0)
+            throw Error('Invalid audio size.');
+        const object = URL.createObjectURL(blob);
+        return { url: object, bytes: blob.size, release: () => URL.revokeObjectURL(object) };
+    }
+    async function boundedClip(task, ms = 15000) {
+        let timer;
+        let state = 'waiting';
+        const timeout = new Promise((_, reject) => { timer = setTimeout(() => { state = 'timedout'; reject(Error('Voice preparation exceeded its deadline.')); }, ms); });
+        const guarded = task.then(clip => { if (state === 'timedout') {
+            clip.release();
+            throw Error('Late audio retired.');
+        } return clip; });
+        try {
+            return await Promise.race([guarded, timeout]);
+        }
+        finally {
+            clearTimeout(timer);
+        }
+    }
+    class PuterProvider {
+        id;
+        constructor(id) {
+            this.id = id;
+        }
+        async prepare(c, p) { return boundedClip(this.generate(c, p)); }
+        async generate(c, p) { const client = await sdk(); const player = await client.ai.txt2speech(p.provider === 'aws-polly' && p.delivery !== 'plain' ? StrataVox.speechMarkup(c) : StrataVox.pronunciation(c.text), StrataVox.providerOptions(p)); const src = player?.src; if (!src)
+            throw Error('Speech provider did not return audio.'); try {
+            return await fetchClip(src);
+        }
+        finally {
+            player.pause();
+            player.removeAttribute('src');
+            if (src.startsWith('blob:'))
+                URL.revokeObjectURL(src);
+        } }
+    }
+    StrataVox.PuterProvider = PuterProvider;
+    function validatePack(raw) {
+        const p = raw;
+        if (!p || p.schema !== 1 || typeof p.id !== 'string' || typeof p.label !== 'string' || !Array.isArray(p.entries) || p.entries.length > 1000)
+            throw Error('Invalid VOX pack.');
+        const ids = new Set();
+        let size = 0;
+        p.entries.forEach(e => { if (!e || typeof e.id !== 'string' || typeof e.text !== 'string' || typeof e.url !== 'string' || !Number.isFinite(e.duration) || e.duration <= 0 || !Number.isSafeInteger(e.bytes) || e.bytes <= 0 || e.bytes > 2_000_000 || ids.has(e.id) || !(/^(?:assets\/voices\/[a-f0-9]{64}\.mp3|data:audio\/(?:mpeg|wav|ogg);base64,[A-Za-z0-9+/=]+)$/.test(e.url)))
+            throw Error('Invalid VOX pack entry.'); if (e.url.startsWith('data:') && Math.abs(Math.floor((e.url.length - e.url.indexOf(',') - 1) * .75) - e.bytes) > 2)
+            throw Error('Audio size mismatch.'); ids.add(e.id); size += e.bytes; });
+        if (size > 128_000_000)
+            throw Error('Voice pack exceeds import budget.');
+        return p;
+    }
+    StrataVox.validatePack = validatePack;
+    class BundledProvider {
+        pack;
+        id = 'bundled';
+        index = new Map();
+        constructor(pack) {
+            this.pack = pack;
+            pack.entries.forEach(e => this.index.set(e.id, e));
+        }
+        async prepare(c) { const e = this.index.get(c.id); if (!e || e.text !== c.text)
+            throw Error('No matching prerecorded cue in this voice pack.'); const clip = await fetchClip(e.url); return { ...clip, duration: e.duration }; }
+    }
+    StrataVox.BundledProvider = BundledProvider;
+    class Engine {
+        player;
+        speech;
+        make;
+        onStatus;
+        wake;
+        state = { kind: 'idle' };
+        mode = 'off';
+        run = 'paused';
+        generation = 0;
+        preference = StrataVox.defaults;
+        time = 0;
+        status = '';
+        cache = new ClipCache();
+        registry = new Map();
+        registryRevision = 0;
+        keys = new WeakMap();
+        seekOffset = 'fresh';
+        initialPlayback = 'pending';
+        hold;
+        attempted = new Set();
+        measured = new Map();
+        duration = 0;
+        pendingExport = 'idle';
+        lifetime = 'active';
+        constructor(player, speech, make, onStatus = () => { }, wake = () => { }) {
+            this.player = player;
+            this.speech = speech;
+            this.make = make;
+            this.onStatus = onStatus;
+            this.wake = wake;
+            this.registry.set('aws-polly', new PuterProvider('aws-polly'));
+            this.registry.set('gemini', new PuterProvider('gemini'));
+            this.registry.set('openai', new PuterProvider('openai'));
+        }
+        register(provider) { this.cancel(); this.cache.clear(); this.registry.set(provider.id, provider); this.registryRevision++; this.keys = new WeakMap(); this.attempted.clear(); }
+        settings() { return this.preference; }
+        stateName() { return this.state.kind; }
+        enabled() { return this.mode === 'on'; }
+        voices() { return this.speech?.getVoices() ?? []; }
+        snapshot() { return { state: this.state.kind, mode: this.mode, provider: this.preference.provider, cacheBytes: this.cache.bytes, cacheCount: this.cache.count, pending: this.cache.inFlight, status: this.status, duration: this.duration, held: this.hold?.key ?? '', cue: this.state.kind === 'idle' ? '' : this.state.cue.id }; }
+        report(s) { if (this.status === s)
+            return; this.status = s; this.onStatus(s); this.wake(); }
+        dispatch(c) { switch (c.kind) {
+            case 'enable':
+                this.setEnabled(c.mode);
+                break;
+            case 'configure':
+                this.configure(c.preference);
+                break;
+            case 'cancel':
+                this.cancel();
+                break;
+            case 'pause':
+                this.pause();
+                break;
+            case 'preview':
+                this.preview();
+                break;
+        } }
+        configure(p) { const next = StrataVox.normalize({ ...this.preference, ...p }); if (next.provider !== this.preference.provider || next.voice !== this.preference.voice || next.delivery !== this.preference.delivery) {
+            this.cancel();
+            this.attempted.clear();
+            this.keys = new WeakMap();
+        } this.preference = next; this.player.volume = next.volume; }
+        setEnabled(mode) { this.cancel(); this.mode = mode; this.attempted.clear(); }
+        cancel() { this.seekOffset = 'fresh'; this.hold = undefined; this.duration = 0; this.initialPlayback = 'pending'; this.generation++; const old = this.state; this.state = { kind: 'idle' }; this.player.onended = null; this.player.onerror = null; this.player.onloadedmetadata = null; this.player.pause(); if (old.kind === 'audio') {
+            this.player.removeAttribute('src');
+            this.player.load();
+            old.clip.release();
+        } if (old.kind === 'speech')
+            this.speech?.cancel(); this.report(''); }
+        pause() { this.hold = undefined; this.run = 'paused'; if (this.state.kind === 'audio' && this.state.purpose === 'cue')
+            this.player.pause(); if (this.state.kind === 'speech' && this.state.purpose === 'cue')
+            this.speech?.pause(); }
+        active(generation) { return this.generation === generation; }
+        finish(a, kind, message = '') { if (!this.active(a.generation) || this.state.kind === 'complete' || this.state.kind === 'error')
+            return; const old = this.state; this.generation++; this.state = { ...a, kind }; this.player.onloadedmetadata = null; this.player.onended = null; this.player.onerror = null; this.player.pause(); if (old.kind === 'speech' && kind === 'error')
+            this.speech?.cancel(); if (old.kind === 'audio') {
+            this.player.removeAttribute('src');
+            this.player.load();
+            old.clip.release();
+        } this.report(message); }
+        key(c) { const cached = this.keys.get(c); if (cached)
+            return cached; const p = this.preference, key = JSON.stringify([this.registryRevision, p.provider, p.voice, p.delivery, p.provider === 'bundled' ? c.id : 'shared-text', c.text]); this.keys.set(c, key); return key; }
+        holdKey() { return this.hold?.key ?? ''; }
+        // #region Audio timing and lookahead — the presentation clock owns phase boundaries.
+        markSeek() { this.seekOffset = 'seek'; }
+        activeCue() { const a = this.state; return a.kind !== 'idle' && a.purpose === 'cue' ? a.cue : null; }
+        isFinished(cue) { const a = this.state; return a.kind !== 'idle' && a.cue === cue && (a.kind === 'complete' || a.kind === 'error'); }
+        rate(a) { const duration = this.player.duration, window = a.cue.end - a.cue.start; return a.purpose === 'preview' || this.preference.timing !== 'cinematic' ? this.preference.rate : clamp(Math.max(this.preference.rate, Number.isFinite(duration) ? duration / window : 1), .75, 1.25); }
+        playAudio(a, seek) {
+            if (!this.active(a.generation) || this.state.kind !== 'audio')
+                return;
+            this.player.playbackRate = this.rate(a);
+            if (seek === 'yes' && this.initialPlayback === 'pending' && Number.isFinite(this.player.duration)) {
+                this.duration = this.player.duration;
+                this.measured.set(a.key + '|' + a.cue.id, { key: a.key, cue: a.cue, duration: this.duration });
+                while (this.measured.size > 96)
+                    this.measured.delete(this.measured.keys().next().value);
+                this.player.currentTime = clamp(a.initialOffset, 0, Math.max(0, this.duration - .05));
+            }
+            if (a.purpose === 'cue' && this.run !== 'playing')
+                return;
+            this.player.play().then(() => { if (this.active(a.generation) && this.state.kind === 'audio') {
+                this.initialPlayback = 'started';
+                this.report(a.purpose === 'preview' ? 'Voice preview · AI-generated' : `Narrating · ${this.duration.toFixed(1)} s audio`);
+            } }).catch(() => { if (this.active(a.generation))
+                this.report('Audio ready — tap Resume voice to allow playback.'); });
+        }
+        resumeAudio() { const a = this.state; if (a.kind === 'audio')
+            this.playAudio(a, 'yes'); }
+        /** Called only from the existing host. No local timer or animation loop. */
+        gate(previous, candidate, cue, wallMs, forced = 'normal', boundary = Infinity) {
+            if (this.mode === 'off' || !cue || forced === 'introduction' && this.isFinished(cue))
+                return candidate;
+            const a = this.state, matching = a.kind !== 'idle' && a.purpose === 'cue' && a.cue === cue;
+            const waiting = !matching || a.kind === 'loading' || (a.kind === 'audio' && this.initialPlayback === 'pending');
+            const incomplete = matching && (a.kind === 'audio' || a.kind === 'speech' || a.kind === 'loading');
+            const end = Math.min(cue.end, boundary);
+            const block = forced === 'introduction' ? !this.isFinished(cue) : waiting || (this.preference.timing !== 'cinematic' && incomplete && candidate >= end);
+            if (!block) {
+                this.hold = undefined;
+                const remaining = (this.player.duration - this.player.currentTime) / Math.max(.75, this.player.playbackRate);
+                const stretch = this.preference.timing !== 'cinematic' && matching && a.kind === 'audio' && !this.player.paused && Number.isFinite(remaining) && remaining > .05 ? Math.min(1, Math.max(0, end - previous) / remaining) : 1;
+                return Math.max(previous, Math.min(end, previous + (candidate - previous) * stretch));
+            }
+            const key = cue.id + '|' + (waiting ? 'readiness' : forced === 'introduction' ? 'intro' : 'completion');
+            const h = this.hold?.key === key ? this.hold : (this.hold = { key, started: wallMs });
+            // A failed or blocked provider must not deadlock the presentation.
+            if (wallMs - h.started > (waiting ? 20000 : 45000)) {
+                if (matching)
+                    this.finish(a, 'error', 'Narration timed out; presentation continuing.');
+                this.hold = undefined;
+                return candidate;
+            }
+            return forced === 'introduction' || waiting ? previous : Math.min(candidate, Math.max(previous, end - .001));
+        }
+        prefetch(cue) {
+            const p = this.preference;
+            if (this.mode === 'off' || !cue || p.provider === 'device')
+                return;
+            const provider = this.registry.get(p.provider), key = this.key(cue);
+            if (!provider || this.cache.has(key) || this.attempted.has(key) || this.cache.inFlight >= this.cache.concurrency - 1)
+                return;
+            this.attempted.add(key);
+            while (this.attempted.size > 96)
+                this.attempted.delete(this.attempted.values().next().value);
+            this.cache.acquire(key, () => provider.prepare(cue, p)).then(clip => { clip.release(); if (this.lifetime === 'disposed')
+                this.cache.clear(); }).catch(() => { });
+        }
+        /** Export only currently resident, actually measured audio, never fabricated recordings. */
+        async exportPack() {
+            if (this.pendingExport === 'exporting')
+                throw Error('Voice pack export already in progress.');
+            this.pendingExport = 'exporting';
+            const p = this.preference;
+            try {
+                const candidates = [...new Map([...this.measured.values()].filter(value => value.key === this.key(value.cue)).map(value => [value.cue.id, value])).values()];
+                const entries = [];
+                for (const value of candidates) {
+                    const lease = this.cache.resident(value.key);
+                    if (!lease)
+                        continue;
+                    try {
+                        const blob = await (await fetch(lease.url)).blob();
+                        const type = blob.type.split(';')[0];
+                        if (!['audio/mpeg', 'audio/wav', 'audio/ogg'].includes(type))
+                            continue;
+                        const url = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(Error('Could not export audio.')); reader.readAsDataURL(blob); });
+                        entries.push({ id: value.cue.id, text: value.cue.text, url, duration: value.duration, bytes: blob.size });
+                    }
+                    finally {
+                        lease.release();
+                    }
+                }
+                if (!entries.length)
+                    throw Error('No measured resident clips for the selected voice. Play some narration first.');
+                return validatePack({ schema: 1, id: `${p.provider}-${p.voice}-reviewed`, label: `${p.provider} / ${p.voice} · generated clips for review`, entries });
+            }
+            finally {
+                this.pendingExport = 'idle';
+            }
+        }
+        // #endregion
+        start(cue, purpose) {
+            const initialOffset = this.seekOffset === 'seek' && purpose === 'cue' ? Math.max(0, this.time - cue.start) : 0;
+            this.seekOffset = 'fresh';
+            this.cancel();
+            const a = { key: this.key(cue), generation: this.generation, cue, purpose, initialOffset };
+            const p = this.preference;
+            if (p.provider === 'device') {
+                if (!this.speech) {
+                    this.state = { ...a, kind: 'error' };
+                    this.report('Device speech unavailable.');
+                    return;
+                }
+                const u = this.make(StrataVox.pronunciation(cue.text));
+                u.voice = this.voices().find(v => v.voiceURI === p.voice) ?? null;
+                u.lang = u.voice?.lang ?? 'en-US';
+                u.rate = p.rate;
+                u.volume = p.volume;
+                this.state = { ...a, kind: 'speech' };
+                u.onend = () => this.finish(a, 'complete');
+                u.onerror = () => this.finish(a, 'error', 'Device speech unavailable.');
+                this.speech.speak(u);
+                this.report('Narrating · device speech');
+                return;
+            }
+            const provider = this.registry.get(p.provider);
+            if (!provider) {
+                this.state = { ...a, kind: 'error' };
+                this.report('No voice pack selected.');
+                return;
+            }
+            this.state = { ...a, kind: 'loading' };
+            this.report('Preparing AI voice…');
+            this.cache.acquire(a.key, () => { if (!this.active(a.generation))
+                throw Error('Superseded narration'); return provider.prepare(cue, p); }).then(clip => { if (!this.active(a.generation)) {
+                clip.release();
+                if (this.lifetime === 'disposed')
+                    this.cache.clear();
+                return;
+            } this.state = { ...a, kind: 'audio', clip }; this.player.onended = () => this.finish(a, 'complete'); this.player.onerror = () => this.finish(a, 'error', 'Audio could not be decoded.'); this.player.onloadedmetadata = () => this.playAudio(a, 'yes'); this.player.src = clip.url; this.player.volume = p.volume; this.player.load(); }).catch(e => this.finish(a, 'error', `Voice unavailable: ${String(e instanceof Error ? e.message : e).slice(0, 160)}. Choose another provider or device speech.`));
+        }
+        preview(cue = StrataVox.previewCue) { this.start(cue, 'preview'); }
+        evaluate(sample) {
+            this.time = sample.time;
+            const prior = this.run;
+            this.run = sample.mode;
+            const a = this.state;
+            if (a.kind !== 'idle' && a.purpose === 'preview') {
+                if (sample.mode === 'playing' || sample.mode === 'suspended') {
+                    this.cancel();
+                    return this.evaluate(sample);
+                }
+                return;
+            }
+            if (this.mode === 'off') {
+                if (a.kind !== 'idle')
+                    this.cancel();
+                return;
+            }
+            if (sample.mode === 'suspended') {
+                if (prior !== 'suspended') {
+                    this.pause();
+                    this.run = 'suspended';
+                }
+                return;
+            }
+            if (!sample.cue) {
+                if (a.kind !== 'idle')
+                    this.cancel();
+                return;
+            }
+            if (sample.mode === 'paused') {
+                if (prior === 'playing')
+                    this.pause();
+                return;
+            }
+            const cue = sample.cue;
+            if (a.kind === 'idle' || a.cue !== cue) {
+                this.start(cue, 'cue');
+                return;
+            }
+            if (a.kind === 'speech' && prior !== 'playing')
+                this.speech?.resume();
+            if (a.kind === 'audio' && prior !== 'playing')
+                this.playAudio(a, 'yes');
+        }
+        subtitle() { const a = this.state; return this.mode === 'on' && this.run !== 'suspended' && a.kind !== 'idle' && a.purpose === 'cue' && (a.kind === 'audio' && this.initialPlayback === 'started' || a.kind === 'speech') ? a.cue.text : ''; }
+        dispose() { this.lifetime = 'disposed'; this.cancel(); this.mode = 'off'; this.cache.clear(); }
+    }
+    StrataVox.Engine = Engine;
+    // #endregion
+})(StrataVox || (StrataVox = {}));
+
+"use strict";
+/** P4.2 reusable, bounded cinematic materialization arena. Not physical manufacturing. */
+var StrataBridgeEffects;
+(function (StrataBridgeEffects) {
+    // #region Resident particle samples
+    const unit = StrataChoreography.unit;
+    StrataBridgeEffects.activity = (p) => Math.sin(Math.PI * unit(p)) ** 2;
+    class Materialization {
+        vertex = new Float64Array(3);
+        samples;
+        particles;
+        constructor(bridge, capacity = 36) {
+            const count = Math.max(0, Math.min(64, Math.floor(capacity)));
+            const parts = bridge.parts.filter(p => p.mesh.vertices.length >= 9);
+            this.samples = Array.from({ length: parts.length ? count : 0 }, (_, i) => { const part = parts[i % parts.length], vertices = part.mesh.vertices.length / 3, vertex = 3 * (Math.floor((i * .61803398875 % 1) * vertices)), phase = i * 2.399963229728653, radius = .003 + (i % 4) * .0012; const particle = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 0, mass: 0, state: 2, medium: 'aggregate', seed: i, active: false, dissolved: 0, contact: 0, spin: 0 }; return { part, vertex, phase, radius, particle }; });
+            this.particles = this.samples.map(s => s.particle);
+        }
+        evaluate(p) { const a = StrataBridgeEffects.activity(p), q = unit(p); this.samples.forEach(s => { StrataRender.readVertex(s.part.mesh, s.vertex, this.vertex); const v = this.vertex, t = s.particle, spread = .095 * a; t.x = v[0] + Math.cos(s.phase + q * 3) * spread; t.y = v[1] + (.035 + Math.sin(s.phase * 1.7) * .08) * a; t.z = v[2] + Math.sin(s.phase + q * 3) * spread; t.r = s.radius * a; t.spin = s.phase + q * 2; t.state = a > .0001 ? 0 : 2; t.active = t.state === 0; }); return this.particles; }
+    }
+    StrataBridgeEffects.Materialization = Materialization;
+    // #endregion
+    // #region P4.5 transition-local particle publication arena
+    class DrainArena {
+        source;
+        items;
+        combined = [];
+        constructor(source) {
+            this.source = source;
+            this.items = source.map(p => ({ ...p }));
+        }
+        evaluate(progress, size) { const t = unit(progress); this.items.forEach((p, i) => { const a = this.source[i]; Object.assign(p, a); p.y = a.y - size * .28 * t * t; p.r = a.r * (1 - t); p.spin = a.spin + t * .4; }); return t >= 1 ? [] : this.items; }
+        merge(a, b) { this.combined.length = 0; a.forEach(p => this.combined.push(p)); b.forEach(p => this.combined.push(p)); return this.combined; }
+    }
+    StrataBridgeEffects.DrainArena = DrainArena;
+    // #endregion
+})(StrataBridgeEffects || (StrataBridgeEffects = {}));
+
+"use strict";
+/** ZENITH V0.1 — Host-clock driven procedural stroke kernel. */
+var Zenith;
+(function (Zenith) {
+    // #region Public contracts
+    Zenith.version = '0.1.0';
+    // #endregion
+    // #region Pure geometry kernel
+    Zenith.clamp = (v) => Math.max(0, Math.min(1, v));
+    Zenith.mod = (v) => ((v % 1) + 1) % 1;

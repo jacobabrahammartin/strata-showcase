@@ -1,0 +1,1000 @@
+/** STRATA 0.1 — renderer-independent, millimetre-based domain. */
+var StrataCore;
+(function (StrataCore) {
+    const revolvedPrimitives = new WeakMap();
+    function registerRevolved(mesh, descriptor) { revolvedPrimitives.set(mesh, Object.freeze({ ...descriptor })); return mesh; }
+    StrataCore.registerRevolved = registerRevolved;
+    StrataCore.revolvedPrimitive = (mesh) => revolvedPrimitives.get(mesh);
+    StrataCore.defaultSpec = Object.freeze({ width: 300, depth: 300, thickness: 30, columns: 8, rows: 8, apertureX: 23, apertureZ: 23, ligament: 6 });
+    StrataCore.materials = Object.freeze({ urethane: { name: 'Polyurethane concept', color: 0x176f9d, hex: '#176f9d', roughness: .53, metalness: 0 }, rubber: { name: 'Rubber concept', color: 0x303a43, hex: '#303a43', roughness: .9, metalness: 0 }, steel: { name: 'Steel concept', color: 0x8896a1, hex: '#8896a1', roughness: .38, metalness: .75 } });
+    function validate(s) {
+        const nums = [s.width, s.depth, s.thickness, s.columns, s.rows, s.apertureX, s.apertureZ, s.ligament];
+        if (nums.some(v => !Number.isFinite(v) || v <= 0))
+            throw new Error('All dimensions must be finite and positive.');
+        if (!Number.isInteger(s.columns) || !Number.isInteger(s.rows) || s.columns > 32 || s.rows > 32)
+            throw new Error('Rows and columns must be integers from 1 to 32.');
+        if (s.width - s.columns * s.apertureX - (s.columns - 1) * s.ligament < 2 * s.ligament || s.depth - s.rows * s.apertureZ - (s.rows - 1) * s.ligament < 2 * s.ligament)
+            throw new Error('Insufficient edge margin or ligament.');
+    }
+    StrataCore.validate = validate;
+    function metrics(s) { validate(s); const open = s.rows * s.columns * s.apertureX * s.apertureZ; const area = s.width * s.depth; return { openArea: open / area, apertures: s.rows * s.columns, volume: (area - open) * s.thickness, area, open }; }
+    StrataCore.metrics = metrics;
+    function axis(size, n, aperture, ligament) { const margin = (size - n * aperture - (n - 1) * ligament) / 2; return [-size / 2, ...Array.from({ length: n }, (_, i) => [-size / 2 + margin + i * (aperture + ligament), -size / 2 + margin + i * (aperture + ligament) + aperture]).flat(), size / 2]; }
+    StrataCore.axis = axis;
+    function mesh(s) {
+        validate(s);
+        const xs = axis(s.width, s.columns, s.apertureX, s.ligament), zs = axis(s.depth, s.rows, s.apertureZ, s.ligament);
+        const nx = xs.length - 1, nz = zs.length - 1;
+        const vertices = [], indices = [], lookup = new Map();
+        const vertex = (i, j, k) => { const key = `${i},${j},${k}`; const old = lookup.get(key); if (old !== undefined)
+            return old; const next = vertices.length / 3; vertices.push(xs[i], k * s.thickness, zs[j]); lookup.set(key, next); return next; };
+        const quad = (a, b, c, d) => { indices.push(a, b, c, a, c, d); };
+        const solid = (i, j) => i >= 0 && i < nx && j >= 0 && j < nz && !(i % 2 === 1 && j % 2 === 1);
+        for (let i = 0; i < nx; i++)
+            for (let j = 0; j < nz; j++) {
+                if (!solid(i, j))
+                    continue;
+                const a = vertex(i, j, 0), b = vertex(i + 1, j, 0), c = vertex(i + 1, j + 1, 0), d = vertex(i, j + 1, 0), A = vertex(i, j, 1), B = vertex(i + 1, j, 1), C = vertex(i + 1, j + 1, 1), D = vertex(i, j + 1, 1);
+                quad(a, b, c, d);
+                quad(A, D, C, B);
+                if (!solid(i, j - 1))
+                    quad(a, A, B, b);
+                if (!solid(i + 1, j))
+                    quad(b, B, C, c);
+                if (!solid(i, j + 1))
+                    quad(c, C, D, d);
+                if (!solid(i - 1, j))
+                    quad(d, D, A, a);
+            }
+        return { vertices, indices };
+    }
+    StrataCore.mesh = mesh;
+    StrataCore.components = Object.freeze([
+        { id: 'crossmember', name: 'Support crossmember', description: 'Illustrative structural support beneath the modular panel.', origin: [0, -43, 0], offset: [0, -50, 0] },
+        { id: 'rail-left', name: 'Left support rail', description: 'Representative longitudinal support; not a replica of a patented stringer.', origin: [-118, -20.5, 0], offset: [-74, -20, 0] },
+        { id: 'rail-right', name: 'Right support rail', description: 'Paired support rail, separated for visual explanation.', origin: [118, -20.5, 0], offset: [74, -20, 0] },
+        { id: 'media', name: 'Perforated media', description: 'Original solid panel with true rectangular through-apertures and continuous ligaments.', origin: [0, 0, 0], offset: [0, 100, 0] },
+        { id: 'retainers', name: 'Illustrative retainers', description: 'Conceptual retention elements; not a documented fastening method.', origin: [0, 30, 0], offset: [0, 155, 0] }
+    ]);
+    function pose(c, progress) { const p = Math.max(0, Math.min(1, progress)); const t = p * p * (3 - 2 * p); return [c.origin[0] + c.offset[0] * t, c.origin[1] + c.offset[1] * t, c.origin[2] + c.offset[2] * t]; }
+    StrataCore.pose = pose;
+    StrataCore.initial = Object.freeze({ spec: StrataCore.defaultSpec, material: 'urethane', explosion: 0.38, selected: 'media' });
+    function reduce(s, c) { switch (c.type) {
+        case 'aperture': {
+            const spec = { ...s.spec, apertureX: c.value, apertureZ: c.value };
+            validate(spec);
+            return { ...s, spec };
+        }
+        case 'material': return { ...s, material: c.value };
+        case 'explode': return { ...s, explosion: Math.max(0, Math.min(1, c.value)) };
+        case 'select': return { ...s, selected: c.value };
+    } }
+    StrataCore.reduce = reduce;
+})(StrataCore || (StrataCore = {}));
+
+"use strict";
+/** STRATA 0.5 — shared procedural domain. All distances are illustrative millimetres. */
+var StrataAdvanced;
+(function (StrataAdvanced) {
+    StrataAdvanced.families = { poly: { name: 'Polyurethane media', description: 'POLYDEX-inspired perforated polymer study.', color: [.07, .37, .59] }, rubber: { name: 'Rubber media', description: 'RUBBERDEX-inspired elastomer study.', color: [.19, .22, .24] }, armor: { name: 'Steel-backed rubber', description: 'ARMADEX-inspired separate backing and rubber layers.', color: [.18, .21, .23] }, wire: { name: 'Modular wire media', description: 'METALDEX-inspired crossing steel bars and polymer perimeter; not proprietary wire geometry.', color: [.62, .69, .73] }, protect: { name: 'Protective liner', description: 'PROTEX-inspired solid liner and backing.', color: [.25, .33, .39] }, frame: { name: 'Support frame', description: 'Generic stringers and crossmembers, without screen media.', color: [.45, .51, .55] } };
+    StrataAdvanced.initial = { ...StrataCore.defaultSpec, shape: 'square', family: 'poly' };
+    function validate(s) { StrataCore.validate(s); if (!Object.hasOwn(StrataAdvanced.families, s.family) || !['square', 'round', 'slot', 'taper'].includes(s.shape) || s.width > 1200 || s.depth > 1200 || s.thickness > 150 || s.rows > 16 || s.columns > 16)
+        throw Error('Configuration outside supported bounds.'); if (s.family === 'wire' && s.shape !== 'square')
+        throw Error('Wire grid supports rectangular openings only.'); if (s.shape === 'round' && Math.abs(s.apertureX - s.apertureZ) > 1e-9)
+        throw Error('Round apertures require equal axes.'); }
+    StrataAdvanced.validate = validate;
+    const N = 8;
+    function holes(s) { validate(s); const xs = StrataCore.axis(s.width, s.columns, s.apertureX, s.ligament), zs = StrataCore.axis(s.depth, s.rows, s.apertureZ, s.ligament); return Array.from({ length: s.rows * s.columns }, (_, k) => { const i = k % s.columns, j = Math.floor(k / s.columns), cx = (xs[2 * i + 1] + xs[2 * i + 2]) / 2, cz = (zs[2 * j + 1] + zs[2 * j + 2]) / 2; return ring(s, cx, cz); }); }
+    StrataAdvanced.holes = holes;
+    // Perimeter sampling follows a rectangle counterclockwise in x/z; rounded shapes use radial projection.
+    function perimeter(x0, x1, z0, z1) { const corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]; return corners.flatMap((a, i) => Array.from({ length: N }, (_, j) => { const b = corners[(i + 1) % 4], t = j / N; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; })); }
+    function ring(s, cx, cz) {
+        const a = s.apertureX / 2, b = s.apertureZ / 2;
+        return perimeter(-1, 1, -1, 1).map(([x, z]) => {
+            if (s.shape === 'round') {
+                const l = Math.hypot(x, z);
+                return [cx + a * x / l, cz + b * z / l];
+            }
+            if (s.shape === 'slot') {
+                const l = Math.hypot(x, z), dx = x / l, dz = z / l; // ellipse is a genuine elongated opening, not a capsule
+                return [cx + a * dx, cz + b * dz];
+            }
+            return [cx + a * x, cz + b * z];
+        });
+    }
+    function area(r) { return Math.abs(r.reduce((sum, p, i) => { const q = r[(i + 1) % r.length]; return sum + p[0] * q[1] - p[1] * q[0]; }, 0)) / 2; }
+    StrataAdvanced.area = area;
+    function panel(s) { validate(s); if (s.shape === 'square')
+        return StrataCore.mesh(s); const hs = holes(s), xs = StrataCore.axis(s.width, s.columns, s.apertureX, s.ligament), zs = StrataCore.axis(s.depth, s.rows, s.apertureZ, s.ligament); const bounds = (a, n) => [a[0], ...Array.from({ length: n - 1 }, (_, i) => (a[2 * i + 2] + a[2 * i + 3]) / 2), a[a.length - 1]]; const xb = bounds(xs, s.columns), zb = bounds(zs, s.rows); const vertices = [], indices = [], map = new Map(); const v = (p, y) => { const key = [p[0], y, p[1]].map(x => Math.round(x * 1e7)).join(','); const old = map.get(key); if (old !== undefined)
+        return old; const id = vertices.length / 3; vertices.push(p[0], y, p[1]); map.set(key, id); return id; }; const q = (a, b, c, d) => indices.push(a, b, c, a, c, d); for (let j = 0; j < s.rows; j++)
+        for (let i = 0; i < s.columns; i++) {
+            const out = perimeter(xb[i], xb[i + 1], zb[j], zb[j + 1]), inner = hs[j * s.columns + i], cx = (xs[2 * i + 1] + xs[2 * i + 2]) / 2, cz = (zs[2 * j + 1] + zs[2 * j + 2]) / 2;
+            const bot = inner.map(([x, z]) => s.shape === 'taper' ? [cx + (x - cx) * .85, cz + (z - cz) * .85] : [x, z]);
+            for (let k = 0; k < out.length; k++) {
+                const l = (k + 1) % out.length;
+                const a = v(out[k], 0), b = v(out[l], 0), A = v(out[k], s.thickness), B = v(out[l], s.thickness), c = v(bot[l], 0), d = v(bot[k], 0), C = v(inner[l], s.thickness), D = v(inner[k], s.thickness);
+                q(a, b, c, d);
+                q(A, D, C, B);
+                q(d, c, C, D);
+                const side = Math.floor(k / N);
+                if ((side === 0 && j === 0) || (side === 1 && i === s.columns - 1) || (side === 2 && j === s.rows - 1) || (side === 3 && i === 0))
+                    q(a, A, B, b);
+            }
+        } return { vertices, indices }; }
+    StrataAdvanced.panel = panel;
+    function metrics(s) { const open = holes(s).reduce((a, r) => a + area(r), 0), total = s.width * s.depth; const f = s.shape === 'taper' ? .85 : 1; return { openArea: open / total, open, apertures: s.rows * s.columns, volume: (total - open * (1 + f + f * f) / 3) * s.thickness }; }
+    StrataAdvanced.metrics = metrics;
+    function box(w, h, d) { const x = w / 2, z = d / 2; return { vertices: [-x, 0, -z, x, 0, -z, x, 0, z, -x, 0, z, -x, h, -z, x, h, -z, x, h, z, -x, h, z], indices: [0, 1, 2, 0, 2, 3, 4, 7, 6, 4, 6, 5, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0] }; }
+    StrataAdvanced.box = box;
+    function assembly(s) {
+        validate(s);
+        const result = [], steel = [.46, .53, .58];
+        const add = (id, name, mesh, origin, offset, color, metal = 0, rough = .55, parent = 'deck') => result.push({ id, name, mesh, origin, offset, color, metal, rough, parent });
+        const w = s.width, d = s.depth, h = s.thickness;
+        for (const sign of [-1, 1]) {
+            add('cross' + sign, 'Crossmember', box(w + 30, 20, 30), [0, -48, sign * d * .32], [0, -65, sign * 18], steel, .8);
+            add('rail' + sign, 'Support stringer', box(24, s.family === 'armor' ? 23 : s.family === 'protect' ? 24 : 28, d + 30), [sign * w * .37, -28, 0], [sign * 55, -24, 0], steel, .8);
+        }
+        const color = StrataAdvanced.families[s.family].color;
+        if (s.family === 'protect') {
+            add('media', 'Solid protective liner', box(w, h, d), [0, 0, 0], [0, 105, 0], color);
+            add('backing', 'Backing plate', box(w, 4, d), [0, -4, 0], [0, 48, 0], steel, .8);
+        }
+        else if (s.family === 'wire') {
+            const xs = StrataCore.axis(w, s.columns, s.apertureX, s.ligament), zs = StrataCore.axis(d, s.rows, s.apertureZ, s.ligament);
+            const pitchX = s.apertureX + s.ligament, pitchZ = s.apertureZ + s.ligament;
+            const x0 = xs[1] - s.ligament / 2, z0 = zs[1] - s.ligament / 2, mx = (w - (s.columns * s.apertureX + (s.columns + 1) * s.ligament)) / 2, mz = (d - (s.rows * s.apertureZ + (s.rows + 1) * s.ligament)) / 2;
+            for (let i = 0; i <= s.columns; i++)
+                add('wireX' + i, 'Longitudinal steel bar', box(s.ligament, h / 2, d - 2 * mz), [x0 + i * pitchX, 0, 0], [0, 105, 0], steel, .85, .35, 'media');
+            for (let j = 0; j <= s.rows; j++)
+                add('wireZ' + j, 'Transverse steel bar', box(w - 2 * mx, h / 2, s.ligament), [0, h / 2, z0 + j * pitchZ], [0, 105, 0], steel, .85, .35, 'media');
+            for (const sign of [-1, 1]) {
+                if (mx > 1e-7)
+                    add('borderX' + sign, 'Polymer edge', box(mx, h, d), [sign * (w - mx) / 2, 0, 0], [0, 105, 0], color, 0, .7, 'media');
+                if (mz > 1e-7)
+                    add('borderZ' + sign, 'Polymer edge', box(w - 2 * mx, h, mz), [0, 0, sign * (d - mz) / 2], [0, 105, 0], color, 0, .7, 'media');
+            }
+        }
+        else if (s.family !== 'frame') {
+            add('media', 'Perforated screen media', panel(s), [0, 0, 0], [0, 105, 0], color, s.family === 'armor' ? 0 : 0, s.family === 'rubber' ? .9 : .48);
+            if (s.family === 'armor')
+                add('backing', 'Perforated steel backing', panel({ ...s, thickness: 5 }), [0, -5, 0], [0, 46, 0], steel, .85, .35);
+        }
+        if (s.family !== 'frame')
+            for (const x of [-1, 1])
+                for (const z of [-1, 1])
+                    add(`retainer${x}${z}`, 'Concept retainer', box(9, 7, 9), [x * (w / 2 - 5), h, z * (d / 2 - 5)], [0, 170, 0], [.73, .52, .25], .65, .4, 'deck');
+        return result;
+    }
+    StrataAdvanced.assembly = assembly;
+    function pose(p, t) { const a = Math.max(0, Math.min(1, t)); const e = a * a * (3 - 2 * a); return p.origin.map((v, i) => v + p.offset[i] * e); }
+    StrataAdvanced.pose = pose;
+    function passes(s, x, z, r, hs = holes(s)) { const taper = s.shape === 'taper' ? .85 : 1; const firstX = -(s.columns - 1) * (s.apertureX + s.ligament) / 2, firstZ = -(s.rows - 1) * (s.apertureZ + s.ligament) / 2; const i = Math.round((x - firstX) / (s.apertureX + s.ligament)), j = Math.round((z - firstZ) / (s.apertureZ + s.ligament)); if (i < 0 || i >= s.columns || j < 0 || j >= s.rows)
+        return false; return [hs[j * s.columns + i]].some(poly => { const cx = poly.reduce((a, p) => a + p[0], 0) / poly.length, cz = poly.reduce((a, p) => a + p[1], 0) / poly.length; return poly.every((p, i) => { const q = poly[(i + 1) % poly.length], ax = cx + (p[0] - cx) * taper, az = cz + (p[1] - cz) * taper, bx = cx + (q[0] - cx) * taper, bz = cz + (q[1] - cz) * taper; return ((bx - ax) * (z - az) - (bz - az) * (x - ax)) / Math.hypot(bx - ax, bz - az) >= r - 1e-8; }); }); }
+    StrataAdvanced.passes = passes;
+    /** Educational independent sphere/plane model. No particle-particle contacts, no throughput claims. */
+    class Simulation {
+        spec;
+        count;
+        incline;
+        vibration;
+        stages;
+        particles = [];
+        openings;
+        secondary;
+        steps = 0;
+        elapsed = 0;
+        rng;
+        constructor(spec, count, seed = 42, incline = 8, vibration = 2, stages = 1) {
+            this.spec = spec;
+            this.count = count;
+            this.incline = incline;
+            this.vibration = vibration;
+            this.stages = stages;
+            validate(spec);
+            if (!Number.isInteger(count) || count < 1 || count > 500 || !Number.isFinite(incline) || incline < 0 || incline > 20 || !Number.isFinite(vibration) || vibration < 0 || vibration > 6 || ![1, 2].includes(stages))
+                throw Error('Invalid scenario');
+            this.rng = seed >>> 0;
+            this.openings = holes(spec);
+            this.secondary = holes({ ...spec, apertureX: spec.apertureX * .65, apertureZ: spec.apertureZ * .65 });
+            for (let i = 0; i < count; i++) {
+                const r = 2 + this.random() * 13;
+                this.particles.push({ x: (this.random() - .5) * (spec.width - 32), y: spec.thickness + r + 25 + this.random() * 160, z: -spec.depth * .43 + this.random() * spec.depth * .4, vy: 0, vz: 18 + this.random() * 30, r, mass: r * r * r, state: 0 });
+            }
+        }
+        random() { this.rng = (Math.imul(1664525, this.rng) + 1013904223) >>> 0; return this.rng / 4294967296; }
+        step(dt = 1 / 120) { if (dt <= 0 || dt > 1 / 60 || !Number.isFinite(dt))
+            throw Error('Invalid step'); this.steps++; const prev = this.elapsed; this.elapsed += dt; const t = this.elapsed; const plane = this.spec.thickness + this.vibration * Math.sin(t * 2 * Math.PI * 12), lower = plane - 100, priorPlane = this.spec.thickness + this.vibration * Math.sin(prev * 2 * Math.PI * 12); for (const p of this.particles) {
+            if (p.state === 2 || p.state === 3)
+                continue;
+            const old = p.y;
+            p.vy -= 9810 * dt;
+            p.vz += 9810 * Math.sin(this.incline * Math.PI / 180) * dt * .06;
+            p.y += p.vy * dt;
+            p.z += p.vz * dt;
+            const target = p.state === 0 ? plane : lower;
+            const spec = p.state === 0 ? this.spec : { ...this.spec, apertureX: this.spec.apertureX * .65, apertureZ: this.spec.apertureZ * .65 };
+            if (old - p.r >= priorPlane - (p.state === 1 ? 100 : 0) && p.y - p.r < target) {
+                const ok = passes(spec, p.x, p.z, p.r, p.state === 0 ? this.openings : this.secondary);
+                if (ok) {
+                    if (p.state === 0 && this.stages === 2) {
+                        p.state = 1;
+                        p.y = target - p.r - .01;
+                    }
+                    else {
+                        p.state = 2;
+                    }
+                }
+                else {
+                    p.y = target + p.r;
+                    p.vy = Math.max(45, Math.abs(p.vy) * .35);
+                }
+            }
+            if (p.state !== 2 && (p.z > this.spec.depth / 2 + p.r || p.y < lower - 180))
+                p.state = 3;
+        } }
+        summary() { const counts = [0, 0, 0, 0], mass = [0, 0, 0, 0]; for (const p of this.particles) {
+            counts[p.state]++;
+            mass[p.state] += p.mass;
+        } return { counts, mass, totalMass: mass.reduce((a, b) => a + b, 0), steps: this.steps }; }
+    }
+    StrataAdvanced.Simulation = Simulation;
+})(StrataAdvanced || (StrataAdvanced = {}));
+
+"use strict";
+/** Offline WebGL2 renderer: explicit GPU ownership, shared camera and per-part buffers. */
+var StrataRender;
+(function (StrataRender) {
+    const morphs = new WeakMap();
+    StrataRender.registerMorph = (mesh, descriptor) => morphs.set(mesh, descriptor);
+    StrataRender.morphFor = (mesh) => morphs.get(mesh);
+    /** Read one animated vertex without requiring a full CPU deformation. */
+    function readVertex(mesh, k, out) {
+        const m = StrataRender.morphFor(mesh), r = m?.spatial, s = r?.sample;
+        if (m && r && s && r.materialized !== s) {
+            StrataTransfer.vertex(m.source, m.target, r, s, k, out);
+            return;
+        }
+        out[0] = mesh.vertices[k];
+        out[1] = mesh.vertices[k + 1];
+        out[2] = mesh.vertices[k + 2];
+    }
+    StrataRender.readVertex = readVertex;
+    function materialize(mesh) { const m = StrataRender.morphFor(mesh), r = m?.spatial, s = r?.sample; if (m && r && s && r.materialized !== s)
+        StrataTransfer.evaluate(m.source, m.target, mesh.vertices, r, s); }
+    StrataRender.materialize = materialize;
+    // #endregion
+    const vertex = `#version 300 es
+  precision highp float;layout(location=0) in vec3 pos;layout(location=1) in vec3 normal;uniform vec3 offset;uniform float yaw,pitch,scale,aspect,ortho,panX,panY,pointMode,rootAngle;out vec3 n;out vec3 world;out float depth;void main(){world=pos+offset;float rc=cos(rootAngle),rs=sin(rootAngle);world.xy=mat2(rc,rs,-rs,rc)*world.xy;float x=world.x*cos(yaw)-world.z*sin(yaw);float z=world.x*sin(yaw)+world.z*cos(yaw);float y=world.y*cos(pitch)-z*sin(pitch);z=world.y*sin(pitch)+z*cos(pitch);float w=mix(max(.25,1.-z*scale*.46),1.,ortho);gl_Position=vec4(x*scale/aspect+panX*w,y*scale+panY*w,-z*scale*.40,w);n=vec3(mat2(rc,rs,-rs,rc)*normal.xy,normal.z);depth=z;gl_PointSize=clamp(normal.x*scale*450./w,2.,26.);}`;
+    const fragment = `#version 300 es
+  precision highp float;in vec3 n;in vec3 world;in float depth;uniform vec3 color;uniform float metal,rough,clipZ,pointMode,selected;out vec4 frag;void main(){if(world.z>clipZ)discard;vec3 N=normalize(n);if(pointMode>.5){vec2 p=gl_PointCoord*2.-1.;float r=dot(p,p);if(r>1.)discard;N=vec3(p.x,-p.y,sqrt(1.-r));}vec3 L=normalize(vec3(-.5,.9,.7));float d=max(0.,dot(N,L));float fill=max(0.,dot(N,normalize(vec3(.9,.3,-.5))));float spec=pow(max(0.,dot(N,normalize(vec3(-.22,.88,.44)))),mix(85.,9.,rough));vec3 rgb=color*(.36+d*.74+fill*.23)+spec*mix(.12,.56,metal)+selected*vec3(.15,.09,.025);frag=vec4(pow(clamp(rgb,0.,1.),vec3(.86)),1.);}`;
+    class NativeView {
+        canvas;
+        gl;
+        program;
+        items = [];
+        uniforms = new Map();
+        pointVao;
+        pointBuffer;
+        particleData = new Float32Array(500 * 6);
+        constructor(canvas) {
+            this.canvas = canvas;
+            const g = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+            if (!g)
+                throw Error('WebGL2 unavailable');
+            this.gl = g;
+            const compile = (kind, src) => { const sh = g.createShader(kind); g.shaderSource(sh, src); g.compileShader(sh); if (!g.getShaderParameter(sh, g.COMPILE_STATUS))
+                throw Error(g.getShaderInfoLog(sh) ?? 'shader'); return sh; };
+            const vs = compile(g.VERTEX_SHADER, vertex), fs = compile(g.FRAGMENT_SHADER, fragment), p = g.createProgram();
+            g.attachShader(p, vs);
+            g.attachShader(p, fs);
+            g.linkProgram(p);
+            if (!g.getProgramParameter(p, g.LINK_STATUS))
+                throw Error(g.getProgramInfoLog(p) ?? 'program');
+            g.deleteShader(vs);
+            g.deleteShader(fs);
+            this.program = p;
+            this.pointVao = g.createVertexArray();
+            this.pointBuffer = g.createBuffer();
+            this.bind(this.pointVao, this.pointBuffer);
+            g.bufferData(g.ARRAY_BUFFER, this.particleData.byteLength, g.DYNAMIC_DRAW);
+            g.enable(g.DEPTH_TEST);
+            g.enable(g.CULL_FACE);
+            g.clearColor(.065, .10, .135, 1);
+        }
+        bind(vao, b) { const g = this.gl; g.bindVertexArray(vao); g.bindBuffer(g.ARRAY_BUFFER, b); g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 3, g.FLOAT, false, 24, 0); g.enableVertexAttribArray(1); g.vertexAttribPointer(1, 3, g.FLOAT, false, 24, 12); }
+        location(n) { if (!this.uniforms.has(n))
+            this.uniforms.set(n, this.gl.getUniformLocation(this.program, n)); return this.uniforms.get(n) ?? null; }
+        u(n, v) { this.gl.uniform1f(this.location(n), v); }
+        v(n, v) { this.gl.uniform3f(this.location(n), ...v); }
+        setParts(parts) { const g = this.gl; for (const item of this.items) {
+            g.deleteVertexArray(item.vao);
+            g.deleteBuffer(item.buffer);
+        } this.items = parts.map(part => { const { vertices: v, indices: idx } = part.mesh, data = new Float32Array(idx.length * 6); for (let i = 0; i < idx.length; i += 3) {
+            const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3, ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], vx = v[c] - v[a], vy = v[c + 1] - v[a + 1], vz = v[c + 2] - v[a + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz) || 1;
+            for (let j = 0; j < 3; j++) {
+                const q = idx[i + j] * 3;
+                data.set([v[q], v[q + 1], v[q + 2], nx / len, ny / len, nz / len], (i + j) * 6);
+            }
+        } const vao = g.createVertexArray(), buffer = g.createBuffer(); this.bind(vao, buffer); g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW); return { vao, buffer, count: idx.length, part }; }); }
+        draw(cam, explosion, selected, isolated, section, size, particles = [], sim = false) { const g = this.gl, cv = this.canvas, w = Math.max(1, Math.round(cv.clientWidth * Math.min(devicePixelRatio, 1.75))), h = Math.max(1, Math.round(cv.clientHeight * Math.min(devicePixelRatio, 1.75))); if (cv.width !== w || cv.height !== h) {
+            cv.width = w;
+            cv.height = h;
+        } g.viewport(0, 0, w, h); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT); g.useProgram(this.program); this.u('rootAngle', cam.rootAngle ?? 0); this.u('yaw', cam.yaw); this.u('pitch', cam.pitch); this.u('scale', cam.zoom * 1.75 / size); this.u('aspect', w / h); this.u('ortho', cam.orthographic ? 1 : 0); this.u('panX', cam.panX); this.u('panY', cam.panY); this.u('clipZ', section ? 0 : 1e6); this.u('pointMode', 0); for (const item of this.items) {
+            const p = item.part;
+            if (isolated && p.id !== selected)
+                continue;
+            g.bindVertexArray(item.vao);
+            this.v('offset', StrataAdvanced.pose(p, sim ? 0 : explosion));
+            this.v('color', p.color);
+            this.u('metal', p.metal);
+            this.u('rough', p.rough);
+            this.u('selected', (p.id === selected || p.id.startsWith(selected + '~')) && !sim ? 1 : 0);
+            g.drawArrays(g.TRIANGLES, 0, item.count);
+        } if (particles.length) {
+            let n = 0;
+            for (const p of particles) {
+                if (p.state >= 2)
+                    continue;
+                this.particleData.set([p.x, p.y, p.z, p.r, 0, 0], n++ * 6);
+            }
+            g.bindVertexArray(this.pointVao);
+            g.bindBuffer(g.ARRAY_BUFFER, this.pointBuffer);
+            g.bufferSubData(g.ARRAY_BUFFER, 0, this.particleData.subarray(0, n * 6));
+            this.v('offset', [0, 0, 0]);
+            this.v('color', [.76, .58, .30]);
+            this.u('metal', 0);
+            this.u('rough', .85);
+            this.u('selected', 0);
+            this.u('pointMode', 1);
+            g.drawArrays(g.POINTS, 0, n);
+        } g.bindVertexArray(null); }
+        dispose() { const g = this.gl; for (const p of this.items) {
+            g.deleteBuffer(p.buffer);
+            g.deleteVertexArray(p.vao);
+        } this.items = []; g.deleteBuffer(this.pointBuffer); g.deleteVertexArray(this.pointVao); g.deleteProgram(this.program); }
+    }
+    StrataRender.NativeView = NativeView;
+})(StrataRender || (StrataRender = {}));
+(function (StrataRender) {
+    /** Portable CPU triangle rasterizer, with a reusable per-pixel depth buffer. */
+    /** Presentation-only local transform. Canonical vertices and indexed topology remain unchanged. */
+    function localPoint(p, x, y, z) { const m = p.presentation; if (!m || (m.angle === 0 && m.scale[0] === 1 && m.scale[1] === 1 && m.scale[2] === 1))
+        return [x, y, z]; const [a, b, c] = m.pivot, [sx, sy, sz] = m.scale, rx = (x - a) * sx, ry = (y - b) * sy, cs = Math.cos(m.angle), sn = Math.sin(m.angle); return [a + rx * cs - ry * sn, b + rx * sn + ry * cs, c + (z - c) * sz]; }
+    StrataRender.localPoint = localPoint;
+    const refinedSolids = new WeakMap();
+    const axes = [0, 1, 2];
+    const signs = [-1, 1];
+    const corners = signs.flatMap(x => signs.flatMap(y => signs.map(z => [x, y, z])));
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const minus = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    function compileChamfer(mesh) {
+        // Boundary validation is a deliberate kernel exception to orchestration syntax rules.
+        if (mesh.vertices.length !== 24 || mesh.indices.length !== 36 || !mesh.vertices.every(Number.isFinite))
+            return mesh;
+        const points = Array.from({ length: 8 }, (_, i) => mesh.vertices.slice(i * 3, i * 3 + 3));
+        const lo = axes.map(k => Math.min(...points.map(p => p[k]))), hi = axes.map(k => Math.max(...points.map(p => p[k])));
+        const dims = minus(hi, lo), short = Math.min(...dims), eps = Math.max(...dims) * 1e-9;
+        if (!(short > eps) || !points.every(p => axes.every(k => Math.abs(p[k] - lo[k]) <= eps || Math.abs(p[k] - hi[k]) <= eps)))
+            return mesh;
+        const mask = (p) => axes.reduce((n, k) => n + (Math.abs(p[k] - hi[k]) <= eps ? 1 << k : 0), 0);
+        if (new Set(points.map(mask)).size !== 8 || !mesh.indices.every(i => Number.isInteger(i) && i >= 0 && i < 8))
+            return mesh;
+        const faceArea = new Float64Array(6), edges = new Map();
+        for (let i = 0; i < 36; i += 3) {
+            const ids = mesh.indices.slice(i, i + 3), a = points[ids[0]], b = points[ids[1]], c = points[ids[2]], n = cross(minus(b, a), minus(c, a));
+            const axis = axes.find(k => Math.abs(a[k] - b[k]) <= eps && Math.abs(a[k] - c[k]) <= eps);
+            if (axis === undefined)
+                return mesh;
+            const side = Number(Math.abs(a[axis] - hi[axis]) <= eps), area = Math.abs(n[axis]) * .5;
+            if (area <= 0 || Math.sign(n[axis]) !== (side ? 1 : -1))
+                return mesh;
+            faceArea[axis * 2 + side] += area;
+            ids.forEach((id, j) => { const other = ids[(j + 1) % 3], key = `${Math.min(id, other)}/${Math.max(id, other)}`; edges.set(key, (edges.get(key) ?? 0) + 1); });
+        }
+        if ([...edges.values()].some(n => n !== 2) || axes.some(k => signs.some((_, i) => Math.abs(faceArea[k * 2 + i] - dims[(k + 1) % 3] * dims[(k + 2) % 3]) > dims[(k + 1) % 3] * dims[(k + 2) % 3] * 1e-8)))
+            return mesh;
+        const radius = Math.min(short * .035, 1.25), center = axes.map(k => (lo[k] + hi[k]) * .5);
+        const verts = corners.flatMap(sign => axes.map(axis => axes.map(k => center[k] + sign[k] * (dims[k] * .5 - (k === axis ? 0 : radius)))));
+        const indices = [];
+        // Sort the planar polygon around its normal and orient every triangle outward.
+        const polygon = (ids, normal) => {
+            const c = axes.map(k => ids.reduce((sum, id) => sum + verts[id][k], 0) / ids.length);
+            const u = minus(verts[ids[0]], c), v = cross(normal, u);
+            const ordered = ids.slice().sort((a, b) => Math.atan2(dot(minus(verts[a], c), v), dot(minus(verts[a], c), u)) - Math.atan2(dot(minus(verts[b], c), v), dot(minus(verts[b], c), u)));
+            ordered.slice(1, -1).forEach((id, i) => indices.push(ordered[0], id, ordered[i + 2]));
+        };
+        axes.forEach(axis => signs.forEach(sign => polygon(corners.flatMap((c, i) => c[axis] === sign ? [i * 3 + axis] : []), axes.map(k => k === axis ? sign : 0))));
+        axes.forEach(axis => { const a = (axis + 1) % 3, b = (axis + 2) % 3; signs.forEach(sa => signs.forEach(sb => polygon(corners.flatMap((c, i) => c[a] === sa && c[b] === sb ? [i * 3 + a, i * 3 + b] : []), axes.map(k => k === a ? sa : k === b ? sb : 0)))); });
+        corners.forEach((c, i) => polygon([i * 3, i * 3 + 1, i * 3 + 2], c));
+        return { vertices: verts.flat(), indices };
+    }
+    /** True bevels on known parametric cylinders and annuli, including axial rails.
+     * No guessing from arbitrary triangle soup. Preserve axial and radial bounds and the bore throat. */
+    function compileRevolved(descriptor) {
+        const { outer, inner, height, segments: n, axis } = descriptor, bevel = Math.min(1.25, height * .035, (outer - inner) * .12), hasBore = inner > 0;
+        const profile = [[outer - bevel, 0], [outer, bevel], [outer, height - bevel], [outer - bevel, height]];
+        const rings = hasBore ? profile.concat([[inner + bevel, height], [inner, height - bevel], [inner, bevel], [inner + bevel, 0]]) : profile;
+        const vertices = rings.flatMap(([r, y]) => Array.from({ length: n }, (_, i) => { const angle = i * 2 * Math.PI / n, x = r * Math.cos(angle), z = r * Math.sin(angle); return axis === 'y' ? [x, y, z] : [x, -z, y]; }).flat());
+        const indices = [];
+        const edge = (a, b) => { for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n;
+            indices.push(a * n + i, b * n + i, b * n + j, a * n + i, b * n + j, a * n + j);
+        } };
+        rings.slice(0, -1).forEach((_, i) => edge(i, i + 1));
+        if (hasBore)
+            edge(rings.length - 1, 0);
+        else {
+            const bottom = vertices.length / 3;
+            vertices.push(0, 0, 0, ...(axis === 'y' ? [0, height, 0] : [0, 0, height]));
+            for (let i = 0; i < n; i++) {
+                const j = (i + 1) % n;
+                indices.push(bottom, i, j, bottom + 1, 3 * n + j, 3 * n + i);
+            }
+        }
+        let volume = 0;
+        for (let i = 0; i < indices.length; i += 3) {
+            const a = vertices.slice(indices[i] * 3, indices[i] * 3 + 3), b = vertices.slice(indices[i + 1] * 3, indices[i + 1] * 3 + 3), c = vertices.slice(indices[i + 2] * 3, indices[i + 2] * 3 + 3);
+            volume += dot(a, cross(b, c));
+        }
+        if (volume < 0)
+            for (let i = 0; i < indices.length; i += 3)
+                [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
+        return { vertices, indices };
+    }
+    function refinedMesh(mesh) { const previous = refinedSolids.get(mesh); if (previous)
+        return previous; const descriptor = StrataCore.revolvedPrimitive(mesh), result = descriptor ? compileRevolved(descriptor) : compileChamfer(mesh); refinedSolids.set(mesh, result); return result; }
+    StrataRender.refinedMesh = refinedMesh;
+    function renderMesh(part) { return part.surfaceDetail === 'canonical' || part.dynamicSurface || part.parent === 'portal-logo' || part.parent === 'portal-interior' ? part.mesh : refinedMesh(part.mesh); }
+    StrataRender.renderMesh = renderMesh;
+    const normalCache = new WeakMap();
+    const normalise = (v) => { const length = Math.hypot(...v) || 1; return [v[0] / length, v[1] / length, v[2] / length]; };
+    /** Compile once for immutable indexed meshes. Split only shading vertices; never move a point.
+     * Angle/area weighting preserves broad planes; a 50-degree crease prevents smoothing across
+     * perpendicular aperture rims. Degenerate faces receive zero normals and use shader fallback. */
+    function normalMesh(mesh) {
+        const cached = normalCache.get(mesh);
+        if (cached)
+            return cached;
+        const { vertices, indices } = mesh, points = Array.from({ length: vertices.length / 3 }, (_, i) => vertices.slice(i * 3, i * 3 + 3));
+        const incident = points.map(() => []);
+        const faces = Array.from({ length: indices.length / 3 }, (_, f) => {
+            const ids = indices.slice(f * 3, f * 3 + 3), [a, b, c] = ids.map(i => points[i]), raw = cross(minus(b, a), minus(c, a)), area = Math.hypot(...raw), n = normalise(raw);
+            ids.forEach((id, i) => { const u = normalise(minus(points[ids[(i + 1) % 3]], points[id])), v = normalise(minus(points[ids[(i + 2) % 3]], points[id])); incident[id].push({ n, weight: Math.acos(Math.max(-1, Math.min(1, dot(u, v)))) * Math.sqrt(area) }); });
+            return { ids, n };
+        });
+        const result = { vertices: [], indices: [], normals: [] }, lookup = new Map(), threshold = Math.cos(50 * Math.PI / 180);
+        faces.forEach(({ ids, n }) => ids.forEach(id => {
+            const sum = incident[id].reduce((acc, face) => { const weight = face.weight * Number(dot(n, face.n) >= threshold); acc[0] += face.n[0] * weight; acc[1] += face.n[1] * weight; acc[2] += face.n[2] * weight; return acc; }, [0, 0, 0]);
+            const direction = normalise(sum), key = id + '/' + direction.map(v => Math.round(v * 1e8)).join('/');
+            let index = lookup.get(key);
+            if (index === undefined) {
+                index = result.vertices.length / 3;
+                lookup.set(key, index);
+                result.vertices.push(...points[id]);
+                result.normals.push(...direction);
+            }
+            result.indices.push(index);
+        }));
+        normalCache.set(mesh, result);
+        return result;
+    }
+    StrataRender.normalMesh = normalMesh;
+    /** Bounded screen-space cavity shading on opaque depth only. No changes to depth or background.
+     * Opposite sample pairs cancel planar slopes; reject distant geometry and background. */
+    function contactShade(depth, rgba, w, h, size) {
+        const radius = Math.max(1, Math.min(4, Math.round(h / 180))), low = Math.max(1e-6, size * .0015), high = Math.max(low * 2, size * .035), span = high - low;
+        const pair = (a, b, z) => { if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a - z) >= high || Math.abs(b - z) >= high)
+            return 0; const d = Math.max(0, (a + b) * .5 - z); return Math.min(1, Math.max(0, (d - low) / span)); };
+        // Tight, bounded pixel kernel, intentionally not application orchestration.
+        for (let y = radius; y < h - radius; y++)
+            for (let x = radius; x < w - radius; x++) {
+                const i = y * w + x, z = depth[i];
+                if (!Number.isFinite(z))
+                    continue;
+                const ox = radius, oy = radius * w, occlusion = pair(depth[i - ox], depth[i + ox], z) + pair(depth[i - oy], depth[i + oy], z) + pair(depth[i - oy - ox], depth[i + oy + ox], z) + pair(depth[i - oy + ox], depth[i + oy - ox], z);
+                if (occlusion <= 0 || !Number.isFinite(occlusion))
+                    continue;
+                const k = 1 - .18 * Math.min(1, occlusion), v = rgba[i];
+                rgba[i] = (0xff000000 | (Math.round(((v >>> 16) & 255) * k) << 16) | (Math.round(((v >>> 8) & 255) * k) << 8) | Math.round((v & 255) * k)) >>> 0;
+            }
+    }
+    StrataRender.contactShade = contactShade;
+    // #endregion
+    /** Analytic low-cost face lighting used only by the RC8 software realism fallback. */
+    function realisticFace(n, color, metal, roughness) {
+        const r = Math.max(.12, Math.min(.98, roughness)), m = Math.max(0, Math.min(1, metal));
+        const key = Math.max(0, -.45 * n[0] + .74 * n[1] + .50 * n[2]), fill = Math.max(0, .72 * n[0] + .38 * n[1] - .54 * n[2]);
+        const spec = Math.max(0, -.28 * n[0] + .88 * n[1] + .38 * n[2]) ** (3 + 30 * (1 - r));
+        const reflection = .12 + .34 * Math.max(0, n[1]) + .46 * spec;
+        return color.map(x => { const f0 = .04 * (1 - m) + x * m, linear = x * (1 - m) * (.20 + key * .85 + fill * .23) + f0 * reflection * (1.15 - r * .4) + spec * .035; const film = Math.max(0, Math.min(1, linear * (2.51 * linear + .03) / (linear * (2.43 * linear + .59) + .14))); return Math.round(255 * film ** (1 / 2.2)); });
+    }
+    StrataRender.realisticFace = realisticFace;
+    class SoftwareView {
+        canvas;
+        profile;
+        ctx;
+        projectionCache = new WeakMap();
+        projected = new Map();
+        faces = [];
+        parts = [];
+        faceCache = new WeakMap();
+        shading = 'legacy';
+        image;
+        depth = new Float32Array(0);
+        bg = new Uint32Array(0);
+        rgba = new Uint32Array(0);
+        portal = 0;
+        stencil = new Uint8Array(0);
+        stencilKey = "";
+        portalGPU;
+        gpuAttempted = false;
+        setPortal(radius) { radius = radius > 0 && StrataPortal.isLogoScene(this.parts) ? radius : 0; this.portal = radius; if (radius > 0 && !this.gpuAttempted) {
+            this.gpuAttempted = true;
+            try {
+                this.portalGPU = new StrataPortal.GPU();
+            }
+            catch { /* CPU stencil parity fallback */ }
+        } this.canvas.dataset.portal = radius > 0 ? (this.portalGPU ? "webgl2-stencil" : "software-stencil") : "off"; }
+        maskPortal(w, h) { const key = `${w}/${h}/${this.portal}`; if (key !== this.stencilKey) {
+            this.stencilKey = key;
+            if (this.stencil.length !== w * h)
+                this.stencil = new Uint8Array(w * h);
+            else
+                this.stencil.fill(0);
+            const r = this.portal * Math.min(w, h), rr = r * r;
+            for (let y = 0; y < h; y++)
+                for (let x = 0; x < w; x++)
+                    if ((x + .5 - w / 2) ** 2 + (y + .5 - h / 2) ** 2 <= rr)
+                        this.stencil[y * w + x] = 1;
+        } for (let i = 0; i < this.stencil.length; i++)
+            if (this.stencil[i])
+                this.rgba[i] = 0xff030303; }
+        constructor(canvas, profile = 'technical') {
+            this.canvas = canvas;
+            this.profile = profile;
+            const ctx = canvas.getContext('2d');
+            if (!ctx)
+                throw Error('Canvas unavailable');
+            this.ctx = ctx;
+        }
+        setShading(mode) { if (this.shading === mode)
+            return; this.shading = mode; this.faceCache = new WeakMap(); this.setParts(this.parts); }
+        color(r, g, b) { return (0xff000000 | (b << 16) | (g << 8) | r) >>> 0; }
+        setParts(parts) { this.parts = parts; if (this.portal > 0 && !StrataPortal.isLogoScene(parts))
+            this.setPortal(0); this.faces = []; for (const part of parts) {
+            const old = this.faceCache.get(part);
+            if (old && this.profile === 'branded' && !part.dynamicSurface) {
+                for (const face of old)
+                    this.faces.push(face);
+                continue;
+            }
+            const built = [];
+            const { vertices: v, indices: idx } = this.shading === 'realism' ? renderMesh(part) : part.mesh;
+            for (let i = 0; i < idx.length; i += 3) {
+                const p = idx.slice(i, i + 3).map(j => v.slice(j * 3, j * 3 + 3)), [a, b, c] = p, u = b.map((x, k) => x - a[k]), w = c.map((x, k) => x - a[k]), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], len = Math.hypot(...n) || 1;
+                for (let k = 0; k < 3; k++)
+                    n[k] /= len;
+                const lam = Math.max(0, part.parent === 'portal-logo' ? (-.22 * n[0] + .40 * n[1] + .89 * n[2]) : (-.4 * n[0] + .8 * n[1] + .44 * n[2])), fill = Math.max(0, .8 * n[0] + .2 * n[1] - .4 * n[2]), rgb = this.shading === 'realism' && part.parent !== 'portal-logo' && part.parent !== 'portal-interior' ? realisticFace(n, part.color, part.metal, part.rough) : part.color.map(x => Math.min(255, Math.round(255 * Math.pow(Math.max(0, this.profile === 'branded' && part.parent !== 'portal-logo' && part.parent !== 'portal-interior' ? x * (.27 + lam * .84 + fill * .22 + Math.max(0, n[1]) * .09) + (part.metal * .16 + .035) * (Math.max(0, .21 * n[0] + .94 * n[1] + .24 * n[2]) ** (5 + 18 * (1 - part.rough))) : x * (.40 + lam * .78 + fill * .2) + part.metal * .11 * lam ** 8), .82))));
+                built.push({ p, indices: idx.slice(i, i + 3), color: this.color(rgb[0], rgb[1], rgb[2]), highlight: this.color(Math.min(255, rgb[0] + 24), Math.min(255, rgb[1] + 17), Math.min(255, rgb[2] + 5)), id: part.id, part });
+            }
+            if (this.profile === 'branded' && !part.dynamicSurface)
+                this.faceCache.set(part, built);
+            for (const face of built)
+                this.faces.push(face);
+        } }
+        dynamicColor(f) { const v = f.part.mesh.vertices, [ia, ib, ic] = f.indices.map(i => i * 3), ux = v[ib] - v[ia], uy = v[ib + 1] - v[ia + 1], uz = v[ib + 2] - v[ia + 2], vx = v[ic] - v[ia], vy = v[ic + 1] - v[ia + 1], vz = v[ic + 2] - v[ia + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1, lam = Math.max(0, (-.4 * nx + .8 * ny + .44 * nz) / l), fill = Math.max(0, (.8 * nx + .2 * ny - .4 * nz) / l), m = f.part.metal; const rgb = this.shading === 'realism' ? realisticFace([nx / l, ny / l, nz / l], f.part.color, f.part.metal, f.part.rough) : f.part.color.map(x => Math.min(255, Math.round(255 * Math.pow(Math.max(0, x * (.40 + lam * .78 + fill * .2) + m * .11 * lam ** 8), .82)))); return this.color(rgb[0], rgb[1], rgb[2]); }
+        resize(w, h) { if (this.image && this.image.width === w && this.image.height === h)
+            return; this.canvas.width = w; this.canvas.height = h; this.image = this.ctx.createImageData(w, h); this.rgba = new Uint32Array(this.image.data.buffer); this.depth = new Float32Array(w * h); this.bg = new Uint32Array(w * h); for (let y = 0; y < h; y++)
+            for (let x = 0; x < w; x++) {
+                const t = Math.min(1, Math.hypot((x - w * .48) / w, (y - h * .42) / h) * 1.4);
+                this.bg[y * w + x] = this.profile === 'branded' ? this.color(Math.round(51 - 32 * t + 5 * Math.exp(-(((y / h - .66) * 12) ** 2))), Math.round(47 - 29 * t + 3 * Math.exp(-(((y / h - .66) * 12) ** 2))), Math.round(46 - 28 * t + 2 * Math.exp(-(((y / h - .66) * 12) ** 2)))) : this.profile === 'cinematic' ? this.color(Math.round(42 - 29 * t), Math.round(64 - 42 * t), Math.round(78 - 48 * t)) : this.color(Math.round(41 - 25 * t), Math.round(66 - 39 * t), Math.round(82 - 46 * t));
+            } }
+        stageShadow(points, w, h) { if (this.profile !== 'branded' || this.portal || !points.size)
+            return; let x0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const vs of points.values())
+            for (const p of vs) {
+                x0 = Math.min(x0, p[0]);
+                x1 = Math.max(x1, p[0]);
+                y1 = Math.max(y1, p[1]);
+            } if (!Number.isFinite(x0 + y1))
+            return; const cx = (x0 + x1) / 2, cy = Math.min(h * .88, y1 + h * .025), rx = Math.min(w * .47, Math.max(w * .06, (x1 - x0) * .53)), ry = Math.max(5, h * .033); for (let y = Math.max(0, Math.floor(cy - ry * 2)); y < Math.min(h, cy + ry * 2); y++)
+            for (let x = Math.max(0, Math.floor(cx - rx * 1.6)); x < Math.min(w, cx + rx * 1.6); x++) {
+                const q = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2, alpha = .38 * Math.exp(-q * 1.45);
+                if (alpha < .025)
+                    continue;
+                const i = y * w + x, v = this.rgba[i], k = 1 - alpha;
+                this.rgba[i] = this.color(Math.round((v & 255) * k), Math.round(((v >>> 8) & 255) * k), Math.round(((v >>> 16) & 255) * k));
+            } }
+        tri(a, b, c, color, w, h, alpha = 1) { const det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]); if (Math.abs(det) < 1e-9)
+            return; const minX = Math.max(0, Math.floor(Math.min(a[0], b[0], c[0]))), maxX = Math.min(w - 1, Math.ceil(Math.max(a[0], b[0], c[0]))), minY = Math.max(0, Math.floor(Math.min(a[1], b[1], c[1]))), maxY = Math.min(h - 1, Math.ceil(Math.max(a[1], b[1], c[1]))); const dx1 = (b[1] - c[1]) / det, dx2 = (c[1] - a[1]) / det; for (let y = minY; y <= maxY; y++) {
+            let u = ((b[1] - c[1]) * (minX + .5 - c[0]) + (c[0] - b[0]) * (y + .5 - c[1])) / det, v = ((c[1] - a[1]) * (minX + .5 - c[0]) + (a[0] - c[0]) * (y + .5 - c[1])) / det;
+            for (let x = minX; x <= maxX; x++, u += dx1, v += dx2) {
+                const q = 1 - u - v;
+                if (u < -1e-7 || v < -1e-7 || q < -1e-7)
+                    continue;
+                const z = u * a[2] + v * b[2] + q * c[2], i = y * w + x;
+                if ((!this.portal || this.stencil[i] === 1) && z > this.depth[i]) {
+                    if (alpha === 1) {
+                        this.depth[i] = z;
+                        this.rgba[i] = color;
+                    }
+                    else {
+                        const dst = this.rgba[i], r = Math.round((color & 255) * alpha + (dst & 255) * (1 - alpha)), g = Math.round(((color >>> 8) & 255) * alpha + ((dst >>> 8) & 255) * (1 - alpha)), b = Math.round(((color >>> 16) & 255) * alpha + ((dst >>> 16) & 255) * (1 - alpha));
+                        this.rgba[i] = this.color(r, g, b);
+                    }
+                }
+            }
+        } }
+        draw(c, t, selected, isolated, section, size, particles = [], sim = false) { const cv = this.canvas, dpr = Math.min(devicePixelRatio, 1.5, 1100 / Math.max(1, cv.clientWidth), 750 / Math.max(1, cv.clientHeight)), w = Math.max(1, Math.round(cv.clientWidth * dpr)), h = Math.max(1, Math.round(cv.clientHeight * dpr)); this.resize(w, h); this.rgba.set(this.bg); if (this.portal) {
+            if (this.portalGPU) {
+                try {
+                    this.portalGPU.draw(this.parts, c, size, w, h, this.portal);
+                    this.ctx.drawImage(this.portalGPU.canvas, 0, 0);
+                    return;
+                }
+                catch {
+                    this.portalGPU.dispose();
+                    this.portalGPU = undefined;
+                    this.canvas.dataset.portal = "software-stencil";
+                }
+            }
+            this.maskPortal(w, h);
+        } this.depth.fill(-Infinity); const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch), scale = c.zoom * 1.75 / size, rc = Math.cos(c.rootAngle ?? 0), rs = Math.sin(c.rootAngle ?? 0), projectInto = (vx, vy, vz, out) => { const xx = c.rootAngle ? vx * rc - vy * rs : vx, yy = c.rootAngle ? vx * rs + vy * rc : vy; const x = xx * cy - vz * sy, z = xx * sy + vz * cy, y = yy * cp - z * sp, d = yy * sp + z * cp, div = 1 + (c.projectionBlend ?? (c.orthographic ? 0 : 1)) * (Math.max(.25, 1 - d * scale * .46) - 1); out[0] = w / 2 + (x * scale / div * h + c.panX * w) / 2; out[1] = h / 2 - (y * scale / div + c.panY) * h / 2; out[2] = d / div; return out; }, project = (v) => projectInto(v[0], v[1], v[2], [0, 0, 0]); const poses = new Map(this.parts.map(p => [p.id, StrataAdvanced.pose(p, sim ? 0 : t)])); const projected = this.projected; projected.clear(); if (!section)
+            for (const part of this.parts) {
+                if (isolated && part.id !== selected)
+                    continue;
+                const o = poses.get(part.id), v = (this.shading === 'realism' ? renderMesh(part) : part.mesh).vertices;
+                let points = this.projectionCache.get(part);
+                if (!points || points.length !== v.length / 3) {
+                    points = Array.from({ length: v.length / 3 }, () => [0, 0, 0]);
+                    this.projectionCache.set(part, points);
+                }
+                const m = part.presentation, identity = !m || (m.angle === 0 && m.scale[0] === 1 && m.scale[1] === 1 && m.scale[2] === 1), [a, b, c] = m?.pivot ?? [0, 0, 0], [sx, sy, sz] = m?.scale ?? [1, 1, 1], cs = Math.cos(m?.angle ?? 0), sn = Math.sin(m?.angle ?? 0);
+                for (let i = 0; i < v.length; i += 3) {
+                    const x = v[i], y = v[i + 1], z = v[i + 2], rx = (x - a) * sx, ry = (y - b) * sy;
+                    projectInto((identity ? x : a + rx * cs - ry * sn) + o[0], (identity ? y : b + rx * sn + ry * cs) + o[1], (identity ? z : c + (z - c) * sz) + o[2], points[i / 3]);
+                }
+                projected.set(part.id, points);
+            } this.stageShadow(projected, w, h); for (const f of this.faces) {
+            if (isolated && f.id !== selected)
+                continue;
+            const color = f.part.dynamicSurface ? this.dynamicColor(f) : (f.id === selected || f.id.startsWith(selected + '~')) && !sim ? f.highlight : f.color;
+            if (!section) {
+                const p = projected.get(f.id);
+                this.tri(p[f.indices[0]], p[f.indices[1]], p[f.indices[2]], color, w, h);
+                continue;
+            }
+            const o = poses.get(f.id);
+            let poly = f.p.map(v => localPoint(f.part, ...v).map((x, i) => x + o[i]));
+            if (section) {
+                const clipped = [];
+                for (let i = 0; i < poly.length; i++) {
+                    const a = poly[i], b = poly[(i + 1) % poly.length];
+                    if (a[2] <= 0)
+                        clipped.push(a);
+                    if ((a[2] <= 0) !== (b[2] <= 0)) {
+                        const q = -a[2] / (b[2] - a[2]);
+                        clipped.push([a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q, 0]);
+                    }
+                }
+                poly = clipped;
+            }
+            if (poly.length < 3)
+                continue;
+            const p = poly.map(project);
+            for (let i = 1; i < p.length - 1; i++)
+                this.tri(p[0], p[i], p[i + 1], color, w, h);
+        } if (this.profile === 'branded' && this.shading === 'realism' && !this.portal && !section)
+            contactShade(this.depth, this.rgba, w, h, size); if (this.profile === 'branded' && !this.portal && particles.length) {
+            const patches = StrataLiving.liquidPatches(particles, size).map(p => p.map(project));
+            patches.sort((a, b) => (a[0][2] + a[1][2] + a[2][2]) - (b[0][2] + b[1][2] + b[2][2]));
+            for (const p of patches)
+                this.tri(p[0], p[1], p[2], this.color(139, 193, 211), w, h, .34);
+        } for (const part of particles) {
+            if (part.state >= 2)
+                continue;
+            const living = part;
+            const fluid = living.medium === 'water' || living.medium === 'slurry';
+            const rgb = living.medium === 'water' ? [105, 181, 218] : living.medium === 'slurry' ? [146, 133, 104] : living.medium === 'coal' ? [78, 80, 82] : living.medium === 'ore' ? [163, 116, 83] : [215, 171, 108];
+            if (living.medium && !fluid) {
+                const rock = StrataLiving.rockMesh(living.seed ?? 0), vv = rock.vertices, ii = rock.indices, angle = part.spin ?? 0, cs = Math.cos(angle), sn = Math.sin(angle), points = [], world = [];
+                for (let k = 0; k < vv.length; k += 3) {
+                    const x = vv[k] * part.r, y = vv[k + 1] * part.r, z = vv[k + 2] * part.r;
+                    const q = [part.x + x * cs - y * sn, part.y + x * sn + y * cs, part.z + z];
+                    world.push(q);
+                    points.push(project(q));
+                }
+                for (let k = 0; k < ii.length; k += 3) {
+                    const a = world[ii[k]], b = world[ii[k + 1]], c = world[ii[k + 2]], ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz) || 1, light = .42 + .58 * Math.max(0, (-nx * .4 + ny * .8 + nz * .44) / len);
+                    this.tri(points[ii[k]], points[ii[k + 1]], points[ii[k + 2]], this.color(Math.round(rgb[0] * light), Math.round(rgb[1] * light), Math.round(rgb[2] * light)), w, h);
+                }
+                continue;
+            }
+            const p = project([part.x, part.y, part.z]), r = Math.max(1, part.r * scale * h * .5);
+            for (let y = Math.max(0, Math.floor(p[1] - r)); y <= Math.min(h - 1, Math.ceil(p[1] + r)); y++)
+                for (let x = Math.max(0, Math.floor(p[0] - r)); x <= Math.min(w - 1, Math.ceil(p[0] + r)); x++) {
+                    const dx = (x + .5 - p[0]) / r, dy = (y + .5 - p[1]) / r, k = dx * dx + dy * dy;
+                    const theta = Math.atan2(dy, dx), faceted = living.medium && !fluid, limit = faceted ? .83 + .15 * Math.cos(5 * theta + (living.seed ?? 0)) : 1;
+                    if (k > limit)
+                        continue;
+                    const z = p[2] + part.r * Math.sqrt(1 - k), i = y * w + x;
+                    if (z > this.depth[i]) {
+                        this.depth[i] = z;
+                        const light = fluid ? .65 + .35 * Math.sqrt(1 - k) : faceted ? .55 + .12 * Math.cos(3 * theta) + .32 * Math.floor(Math.sqrt(1 - k) * 4) / 4 : .5 + .5 * Math.sqrt(1 - k);
+                        this.rgba[i] = this.color(Math.round(rgb[0] * light), Math.round(rgb[1] * light), Math.round(rgb[2] * light));
+                    }
+                }
+        } this.ctx.putImageData(this.image, 0, 0); }
+        /** Depth test for viewport annotations, after the current raster pass. */
+        pointVisible(x, y, z, tolerance) { const w = this.canvas.width, h = this.canvas.height, px = Math.round(x * w / Math.max(1, this.canvas.clientWidth)), py = Math.round(y * h / Math.max(1, this.canvas.clientHeight)); if (px < 0 || py < 0 || px >= w || py >= h)
+            return false; return z + tolerance >= this.depth[py * w + px]; }
+        dispose() { this.portalGPU?.dispose(); this.portalGPU = undefined; this.faces = []; this.parts = []; this.projected.clear(); this.image = undefined; this.depth = new Float32Array(0); this.bg = new Uint32Array(0); this.rgba = new Uint32Array(0); }
+    }
+    StrataRender.SoftwareView = SoftwareView;
+})(StrataRender || (StrataRender = {}));
+
+"use strict";
+/** RC7.1 genuine Three.js r180 adapter. Shared indexed geometry, reference-counted materials,
+ * stable part identity and bounded instanced particle batches. Native runtime requires the pinned package. */
+var StrataThree;
+(function (StrataThree) {
+    class View {
+        T;
+        canvas;
+        branded;
+        scene;
+        perspective;
+        orthographic;
+        renderer;
+        models = new Map();
+        geometries = new Map();
+        materials = new Map();
+        batches = new Map();
+        matrix;
+        quaternion;
+        pos;
+        scale;
+        axis;
+        dims = '';
+        viewport;
+        disposed = false;
+        environment;
+        constructor(T, canvas, branded = false) {
+            this.T = T;
+            this.canvas = canvas;
+            this.branded = branded;
+            const s = new T.Scene();
+            s.background = new T.Color(branded ? .105 : .055, branded ? .075 : .09, branded ? .075 : .12);
+            this.scene = s;
+            this.perspective = new T.PerspectiveCamera(36, 1, .1, 50000);
+            this.orthographic = new T.OrthographicCamera(-300, 300, 300, -300, .1, 50000);
+            this.renderer = new T.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, stencil: false });
+            const room = globalThis.STRATA_THREE_ROOM;
+            if (branded && T.PMREMGenerator && room) {
+                const generator = new T.PMREMGenerator(this.renderer), environment = new room();
+                try {
+                    this.environment = generator.fromScene(environment, .04);
+                    s.environment = this.environment.texture;
+                    this.renderer.toneMapping = T.ACESFilmicToneMapping ?? 0;
+                    this.renderer.toneMappingExposure = 1;
+                }
+                finally {
+                    environment.dispose();
+                    generator.dispose();
+                }
+            }
+            const hemi = new T.HemisphereLight(0xe7f0ff, 0x62616e, 2.1), key = new T.DirectionalLight(0xffead0, 3);
+            key.position.set(-260, 480, 280);
+            const fill = new T.DirectionalLight(0x9fcaff, 1.2);
+            fill.position.set(280, 160, -230);
+            s.add(hemi, key, fill);
+            this.matrix = new T.Matrix4();
+            this.quaternion = new T.Quaternion();
+            this.pos = new T.Vector3(0, 0, 0);
+            this.scale = new T.Vector3(1, 1, 1);
+            this.axis = new T.Vector3(0, 0, 1);
+        }
+        setViewport(w, h, dpr) { this.viewport = { w, h, dpr }; }
+        geometry(m, detail = this.branded) { const g = new this.T.BufferGeometry(), compiled = detail ? StrataRender.normalMesh(m) : undefined; g.setAttribute('position', new this.T.Float32BufferAttribute(compiled?.vertices ?? m.vertices, 3)); g.setIndex(compiled?.indices ?? m.indices); if (compiled)
+            g.setAttribute('normal', new this.T.Float32BufferAttribute(compiled.normals, 3));
+        else
+            g.computeVertexNormals(); return g; }
+        acquireGeo(m) { let r = this.geometries.get(m); if (!r) {
+            r = { value: this.geometry(m), refs: 0 };
+            this.geometries.set(m, r);
+        } r.refs++; return r.value; }
+        releaseGeo(m) { const r = this.geometries.get(m); if (r && --r.refs === 0) {
+            r.value.dispose();
+            this.geometries.delete(m);
+        } }
+        key(p, selected = false) { return [...p.color, p.metal, p.rough, selected ? 1 : 0].join('/'); }
+        newMat(p, selected = false) { const Material = this.branded ? (this.T.MeshPhysicalMaterial ?? this.T.MeshStandardMaterial) : this.T.MeshStandardMaterial; const m = new Material({ color: new this.T.Color(...p.color), metalness: p.metal, roughness: p.rough, flatShading: !this.branded || !!p.dynamicSurface }); if (this.branded && m.anisotropy !== undefined)
+            m.anisotropy = p.metal * .35; m.emissive.setHex(selected ? 0x12202b : 0); return m; }
+        acquireMat(p, selected = false) { const key = this.key(p, selected); let r = this.materials.get(key); if (!r) {
+            r = { value: this.newMat(p, selected), refs: 0 };
+            this.materials.set(key, r);
+        } r.refs++; return { key, value: r.value }; }
+        releaseMat(key) { const r = this.materials.get(key); if (r && --r.refs === 0) {
+            r.value.dispose();
+            this.materials.delete(key);
+        } }
+        remove(m) { this.scene.remove(m.mesh); if (m.dynamic) {
+            m.mesh.geometry.dispose();
+            m.mesh.material.dispose();
+        }
+        else {
+            this.releaseGeo(m.renderKey);
+            this.releaseMat(m.materialKey);
+        } }
+        setParts(parts) { const next = new Map(); for (const p of parts) {
+            if (next.has(p.id))
+                throw Error('Duplicate render part ID: ' + p.id);
+            const old = this.models.get(p.id);
+            if (old && old.geometryKey === p.mesh && old.renderKey === (this.branded ? StrataRender.renderMesh(p) : p.mesh) && old.dynamic === !!p.dynamicSurface) {
+                old.part = p;
+                next.set(p.id, old);
+                this.models.delete(p.id);
+                continue;
+            }
+            if (old) {
+                this.remove(old);
+                this.models.delete(p.id);
+            }
+            const dynamic = !!p.dynamicSurface, g = dynamic ? this.geometry(p.mesh, false) : this.acquireGeo(this.branded ? StrataRender.renderMesh(p) : p.mesh), m = dynamic ? { key: 'dynamic', value: this.newMat(p) } : this.acquireMat(p), mesh = new this.T.Mesh(g, m.value);
+            mesh.frustumCulled = !dynamic;
+            this.scene.add(mesh);
+            next.set(p.id, { part: p, mesh, geometryKey: p.mesh, renderKey: this.branded ? StrataRender.renderMesh(p) : p.mesh, materialKey: m.key, dynamic });
+        } for (const m of this.models.values())
+            this.remove(m); this.models = next; }
+        particleBatch(medium, seed) { const fluid = medium === 'water' || medium === 'slurry', key = fluid ? medium : medium + '/' + seed % 8; let b = this.batches.get(key); if (b)
+            return b; const g = fluid || medium === 'legacy' ? new this.T.SphereGeometry(1, 10, 8) : this.geometry(StrataLiving.rockMesh(seed)), rgb = medium === 'water' ? [.25, .56, .80] : medium === 'slurry' ? [.47, .37, .21] : medium === 'coal' ? [.09, .10, .11] : medium === 'ore' ? [.44, .25, .13] : [.65, .42, .17], m = new this.T.MeshStandardMaterial({ color: new this.T.Color(...rgb), roughness: fluid ? .22 : .85, metalness: 0, flatShading: !fluid }), mesh = new this.T.InstancedMesh(g, m, 500); mesh.frustumCulled = false; mesh.count = 0; this.scene.add(mesh); b = { mesh, geo: g, mat: m }; this.batches.set(key, b); return b; }
+        draw(c, t, selected, isolated, section, size, particles, sim) {
+            if (this.disposed)
+                throw Error('Renderer disposed');
+            const { w, h, dpr } = this.viewport ?? { w: Math.max(1, this.canvas.clientWidth), h: Math.max(1, this.canvas.clientHeight), dpr: Math.min(devicePixelRatio, 1.75) }, aspect = w / h, key = `${w}/${h}/${dpr}`;
+            if (this.dims !== key) {
+                this.dims = key;
+                this.renderer.setPixelRatio(dpr);
+                this.renderer.setSize(w, h, false);
+            }
+            const cam = c.orthographic ? this.orthographic : this.perspective, span = size / (c.zoom * 1.75);
+            cam.aspect = aspect;
+            cam.left = -span * aspect;
+            cam.right = span * aspect;
+            cam.top = span;
+            cam.bottom = -span;
+            cam.updateProjectionMatrix();
+            const distance = size * 1.7 / c.zoom;
+            cam.position.set(Math.sin(c.yaw) * Math.cos(c.pitch) * distance, Math.sin(c.pitch) * distance, Math.cos(c.yaw) * Math.cos(c.pitch) * distance);
+            cam.lookAt(0, 0, 0);
+            const scale = 1 / span, k = (c.projectionBlend ?? Number(!c.orthographic)) * .46 * scale, base = 1 - k * distance;
+            cam.projectionMatrix?.set(scale / aspect, 0, -c.panX * k, c.panX * base, 0, scale, -c.panY * k, c.panY * base, 0, 0, -.40 * scale, -.40 * scale * distance, 0, 0, -k, base);
+            cam.projectionMatrixInverse?.copy(cam.projectionMatrix).invert();
+            this.renderer.clippingPlanes = section ? [new this.T.Plane(new this.T.Vector3(0, 0, -1), 0)] : [];
+            for (const { part, mesh, dynamic } of this.models.values()) {
+                const model = this.models.get(part.id), isSelected = (part.id === selected || part.id.startsWith(selected + '~')) && !sim;
+                if (dynamic) {
+                    const pos = mesh.geometry.getAttribute('position'), v = part.mesh.vertices;
+                    for (let i = 0; i < v.length; i++)
+                        pos.array[i] = v[i];
+                    pos.needsUpdate = true;
+                    mesh.geometry.computeVertexNormals();
+                    mesh.material.color.setRGB(...part.color);
+                    mesh.material.metalness = part.metal;
+                    mesh.material.roughness = part.rough;
+                    mesh.material.emissive.setHex(isSelected ? 0x12202b : 0);
+                }
+                else {
+                    const key = this.key(part, isSelected);
+                    if (key !== model.materialKey) {
+                        const m = this.acquireMat(part, isSelected);
+                        this.releaseMat(model.materialKey);
+                        mesh.material = m.value;
+                        model.materialKey = m.key;
+                    }
+                }
+                const o = StrataAdvanced.pose(part, sim ? 0 : t), a = c.rootAngle ?? 0, m = part.presentation, localAngle = m?.angle ?? 0, sc = m?.scale ?? [1, 1, 1], pivot = m?.pivot ?? [0, 0, 0], rx = pivot[0] * sc[0], ry = pivot[1] * sc[1], tx = o[0] + pivot[0] - rx * Math.cos(localAngle) + ry * Math.sin(localAngle), ty = o[1] + pivot[1] - rx * Math.sin(localAngle) - ry * Math.cos(localAngle), tz = o[2] + pivot[2] * (1 - sc[2]);
+                mesh.rotation.z = a + localAngle;
+                mesh.scale.set(...sc);
+                mesh.position.set(tx * Math.cos(a) - ty * Math.sin(a), tx * Math.sin(a) + ty * Math.cos(a), tz);
+                mesh.visible = !isolated || part.id === selected;
+            }
+            for (const b of this.batches.values())
+                b.mesh.count = 0;
+            for (const p of particles) {
+                if (p.state >= 2)
+                    continue;
+                const q = p, b = this.particleBatch(q.medium ?? 'legacy', q.seed ?? 0), i = b.mesh.count;
+                if (i >= 500)
+                    continue;
+                this.pos.set(p.x, p.y, p.z);
+                this.scale.set(p.r, p.r, p.r);
+                this.quaternion.setFromAxisAngle(this.axis, q.spin ?? 0);
+                this.matrix.compose(this.pos, this.quaternion, this.scale);
+                b.mesh.setMatrixAt(i, this.matrix);
+                b.mesh.count++;
+            }
+            for (const b of this.batches.values())
+                b.mesh.instanceMatrix.needsUpdate = true;
+            this.renderer.render(this.scene, cam);
+        }
+        stats() { return { models: this.models.size, geometries: this.geometries.size, materials: this.materials.size, particleBatches: this.batches.size }; }
+        dispose() { if (this.disposed)
+            return; this.setParts([]); for (const b of this.batches.values()) {
+            this.scene.remove(b.mesh);
+            b.geo.dispose();
+            b.mat.dispose();
+        } this.batches.clear(); this.environment?.dispose(); this.renderer.dispose(); this.disposed = true; }
+    }
+    StrataThree.View = View;
+    async function create(canvas, branded = false) { const url = 'https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js', local = globalThis.STRATA_THREE_MODULE, mod = local ?? await import(url); if (typeof mod !== 'object' || mod === null || !('WebGLRenderer' in mod) || !('BufferGeometry' in mod) || !('InstancedMesh' in mod) || !('REVISION' in mod) || mod.REVISION !== '180')
+        throw Error('Expected Three.js r180 module'); return new View(mod, canvas, branded); }
+    StrataThree.create = create;
+    /** Offscreen GPU stage composited onto existing public canvas. The logo exclusively owns the CPU/GPU stencil path.
+     * Opt-in until native renderer parity is verified. Any exception restores software rendering. */
+    class Hybrid {
+        visible;
+        cpu;
+        native;
+        offscreen;
+        parts = [];
+        portal = 0;
+        failed = false;
+        ctx;
+        constructor(visible, cpu, native, offscreen) {
+            this.visible = visible;
+            this.cpu = cpu;
+            this.native = native;
+            this.offscreen = offscreen;
+            const c = visible.getContext('2d');
+            if (!c)
+                throw Error('No display context');
+            this.ctx = c;
+        }
+        setPortal(r) { this.portal = r > 0 && StrataPortal.isLogoScene(this.parts) ? r : 0; this.cpu.setPortal(this.portal); }
+        setParts(parts) { this.parts = parts; this.cpu.setParts(parts); if (!StrataPortal.isLogoScene(parts))
+            this.setPortal(0); if (!this.failed) {
+            try {
+                this.native.setParts(this.portal ? [] : parts);
+            }
+            catch {
+                this.failed = true;
+                this.native.dispose();
+            }
+        } }
+        draw(c, t, selected, isolated, section, size, particles, sim) {
+            if (!this.portal && !this.failed) {
+                try {
+                    const w = Math.max(1, this.visible.clientWidth), h = Math.max(1, this.visible.clientHeight), dpr = Math.min(devicePixelRatio, 1.5, 1100 / w, 750 / h);
+                    this.native.setViewport(w, h, dpr);
+                    this.native.draw(c, t, selected, isolated, section, size, particles, sim);
+                    const cw = this.offscreen.width, ch = this.offscreen.height;
+                    if (this.visible.width !== cw || this.visible.height !== ch) {
+                        this.visible.width = cw;
+                        this.visible.height = ch;
+                    }
+                    this.ctx.drawImage(this.offscreen, 0, 0);
+                    this.visible.dataset.renderer = 'three-r180';
+                    return;
+                }
+                catch {
+                    this.failed = true;
+                    this.native.dispose();
+                }
+            }
+            this.cpu.draw(c, t, selected, isolated, section, size, particles, sim);
+            this.visible.dataset.renderer = this.portal ? 'logo-stencil' : 'software';
+        }
+        dispose() { this.cpu.dispose(); if (!this.failed)
+            this.native.dispose(); }
+    }
+    StrataThree.Hybrid = Hybrid;
+})(StrataThree || (StrataThree = {}));
+
+"use strict";
+/** RC8: non-destructive, offline WebGL2 physically based presentation renderer.
+ * Authoritative meshes, timing and semantic identities remain owned by RC7.2.
+ * No animation clock, product-specific overrides, or external asset requests. */
+var StrataRealism;
+(function (StrataRealism) {
